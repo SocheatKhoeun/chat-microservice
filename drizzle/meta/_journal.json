@@ -22,6 +22,13 @@
       "when": 1787735327538,
       "tag": "0002_fix_conversation_message_call_cascade_deletes",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1789109449176,
+      "tag": "0003_add_message_forwarding",
+      "breakpoints": true
     }
   ]
 }

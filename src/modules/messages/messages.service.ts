@@ -547,6 +547,10 @@ export class MessagesService {
         'Cannot forward a deleted message!||មិនអាចបញ្ជូនសារដែលបានលុបបានទេ!',
       );
 
+    // Always credit the original sender, even when forwarding a message
+    // that was itself forwarded — this way forwards never chain.
+    const originalSenderId = source.original_sender_id ?? source.sender_id;
+
     const created = await this.prismaService.messages.create({
       data: {
         hash: generateHash(),
@@ -554,6 +558,7 @@ export class MessagesService {
         sender_id: currentUserId,
         type: source.type ?? message_type.text,
         content: source.content,
+        original_sender_id: originalSenderId,
         attachments: source.attachments.length
           ? {
               create: source.attachments.map((a) => ({

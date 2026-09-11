@@ -303,6 +303,7 @@ type MessageInput = Pick<
   | 'is_pinned'
   | 'pinned_at'
   | 'pinned_by'
+  | 'original_sender_id'
   | 'created_at'
 > & {
   replied_message?: Pick<
@@ -329,6 +330,7 @@ export class MessageResponseDto implements Pick<
   | 'is_pinned'
   | 'pinned_at'
   | 'pinned_by'
+  | 'original_sender_id'
   | 'created_at'
 > {
   @ApiProperty({ description: 'The internal id of the message.' })
@@ -429,6 +431,18 @@ export class MessageResponseDto implements Pick<
   })
   pinned_by: string | null;
 
+  @ApiProperty({
+    description: 'Whether this message was forwarded from another message.',
+  })
+  is_forwarded: boolean;
+
+  @ApiPropertyOptional({
+    description: 'The sender of the original message this was forwarded from.',
+    type: String,
+    nullable: true,
+  })
+  original_sender_id: string | null;
+
   @ApiProperty({ description: 'When this message was sent.' })
   created_at: Date;
 
@@ -458,6 +472,8 @@ export class MessageResponseDto implements Pick<
     this.is_pinned = message.is_pinned;
     this.pinned_at = message.pinned_at;
     this.pinned_by = message.pinned_by;
+    this.is_forwarded = !!message.original_sender_id;
+    this.original_sender_id = message.original_sender_id;
     this.created_at = message.created_at;
   }
 }

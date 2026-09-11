@@ -55,16 +55,17 @@ model users {
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
 
-  oauth_client          oauth_clients?         @relation(fields: [oauth_client_id], references: [id])
-  created_conversations conversations[]
-  conversation_members  conversation_members[]
-  sent_messages         messages[]             @relation("MessageSender")
-  pinned_messages       messages[]             @relation("MessagePinner")
-  message_reactions     message_reactions[]
-  message_reads         message_reads[]
-  message_deliveries    message_deliveries[]
-  calls                 calls[]
-  call_participants     call_participants[]
+  oauth_client           oauth_clients?         @relation(fields: [oauth_client_id], references: [id])
+  created_conversations  conversations[]
+  conversation_members   conversation_members[]
+  sent_messages          messages[]             @relation("MessageSender")
+  pinned_messages        messages[]             @relation("MessagePinner")
+  original_sent_messages messages[]             @relation("MessageOriginalSender")
+  message_reactions      message_reactions[]
+  message_reads          message_reads[]
+  message_deliveries     message_deliveries[]
+  calls                  calls[]
+  call_participants      call_participants[]
 
   // Users this account has blocked, and users who have blocked this account.
   blocking   blocked_users[] @relation("BlockerRelation")
@@ -130,9 +131,11 @@ model messages {
   edited_at          DateTime?
   deleted_at         DateTime?
 
-  is_pinned          Boolean       @default(false)
-  pinned_at          DateTime?
-  pinned_by          String?       @db.VarChar(255)
+  is_pinned Boolean   @default(false)
+  pinned_at DateTime?
+  pinned_by String?   @db.VarChar(255)
+
+  original_sender_id String? @db.VarChar(255)
 
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
@@ -140,6 +143,7 @@ model messages {
   conversation    conversations         @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
   sender          users                 @relation("MessageSender", fields: [sender_id], references: [id])
   pinner          users?                @relation("MessagePinner", fields: [pinned_by], references: [id])
+  original_sender users?                @relation("MessageOriginalSender", fields: [original_sender_id], references: [id], onDelete: SetNull)
   replied_message messages?             @relation("MessageReplies", fields: [replied_message_id], references: [id])
   replies         messages[]            @relation("MessageReplies")
   reactions       message_reactions[]

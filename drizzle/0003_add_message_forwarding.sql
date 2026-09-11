@@ -1,0 +1,2 @@
+ALTER TABLE `messages` ADD `original_sender_id` varchar(255);--> statement-breakpoint
+ALTER TABLE `messages` ADD CONSTRAINT `messages_original_sender_id_users_id_fk` FOREIGN KEY (`original_sender_id`) REFERENCES `users`(`id`) ON DELETE set null ON UPDATE no action;
