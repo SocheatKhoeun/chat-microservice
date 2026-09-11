@@ -38,6 +38,10 @@ export const messages = mysqlTable('messages', {
   is_pinned: boolean('is_pinned').default(false).notNull(),
   pinned_at: timestamp('pinned_at'),
   pinned_by: varchar('pinned_by', { length: 255 }).references(() => users.id),
+  original_sender_id: varchar('original_sender_id', { length: 255 }).references(
+    () => users.id,
+    { onDelete: 'set null' },
+  ),
   created_at: timestamp('created_at').defaultNow().notNull(),
   updated_at: timestamp('updated_at').defaultNow().onUpdateNow().notNull(),
 });
