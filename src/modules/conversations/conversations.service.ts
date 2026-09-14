@@ -175,6 +175,9 @@ export class ConversationsService {
           id: conversation.id,
           hash: conversation.hash,
           type: conversation.type,
+          name: conversation.name,
+          description: conversation.description,
+          avatar_url: conversation.avatar_url,
           sender_id:
             conversation.type === conversation_type.direct && otherMember
               ? otherMember.user_id

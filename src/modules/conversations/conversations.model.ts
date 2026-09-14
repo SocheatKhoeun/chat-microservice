@@ -139,7 +139,14 @@ export class ListConversationsQueryDto {
 
 export class ConversationListItemDto implements Pick<
   conversations,
-  'id' | 'hash' | 'type' | 'created_at' | 'updated_at'
+  | 'id'
+  | 'hash'
+  | 'type'
+  | 'name'
+  | 'description'
+  | 'avatar_url'
+  | 'created_at'
+  | 'updated_at'
 > {
   @ApiProperty({ description: 'The internal id of the conversation.' })
   id: number;
@@ -149,6 +156,27 @@ export class ConversationListItemDto implements Pick<
 
   @ApiProperty({ enum: conversation_type, nullable: true })
   type: conversation_type | null;
+
+  @ApiPropertyOptional({
+    description: "The group's name (group conversations only).",
+    type: String,
+    nullable: true,
+  })
+  name: string | null;
+
+  @ApiPropertyOptional({
+    description: "The group's description (group conversations only).",
+    type: String,
+    nullable: true,
+  })
+  description: string | null;
+
+  @ApiPropertyOptional({
+    description: "The group's avatar url (group conversations only).",
+    type: String,
+    nullable: true,
+  })
+  avatar_url: string | null;
 
   @ApiProperty({ description: 'When the conversation was created.' })
   created_at: Date;
@@ -190,6 +218,9 @@ export class ConversationListItemDto implements Pick<
       id: number;
       hash: string;
       type: conversation_type | null;
+      name: string | null;
+      description: string | null;
+      avatar_url: string | null;
       created_at: Date;
       updated_at: Date;
       sender_id: string | null;
@@ -204,6 +235,9 @@ export class ConversationListItemDto implements Pick<
     this.id = input.id;
     this.hash = input.hash;
     this.type = input.type;
+    this.name = input.name;
+    this.description = input.description;
+    this.avatar_url = input.avatar_url;
     this.created_at = input.created_at;
     this.updated_at = input.updated_at;
     this.sender_id = input.sender_id;
