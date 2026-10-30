@@ -36,6 +36,7 @@ import {
 type ConversationWithMembers = Prisma.conversationsGetPayload<{
   include: { members: { include: { user: true } } };
 }>;
+import { encryptMessageContent } from '../../common/utils/message-crypto.util';
 
 @Injectable()
 export class ConversationsService {
@@ -90,7 +91,7 @@ export class ConversationsService {
             conversation_id: conversation.id,
             sender_id: currentUserId,
             type: message_type.text,
-            content: dto.message,
+            ...encryptMessageContent(dto.message),
           },
         });
 
@@ -162,7 +163,6 @@ export class ConversationsService {
       conversationIds,
     );
     const baseUrl = await this.settingService.getS3PublicUrl();
-
     // conversation_members.user_id already IS the other user's id, so no extra lookup is needed.
     const items = memberships.map((membership) => {
       const conversation = membership.conversation;

@@ -28,7 +28,8 @@ export const messages = mysqlTable('messages', {
     'file',
     'system',
   ]),
-  content: text('content'),
+  message_conent: text('message_conent'),
+  message_key: varchar('message_key', { length: 255 }),
   replied_message_id: int('replied_message_id').references(
     (): AnyMySqlColumn => messages.id,
     { onDelete: 'set null' },

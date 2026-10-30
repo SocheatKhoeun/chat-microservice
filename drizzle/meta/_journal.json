@@ -29,6 +29,20 @@
       "when": 1789109449176,
       "tag": "0003_add_message_forwarding",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1793386678226,
+      "tag": "0004_add_message_encryption",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1793387601729,
+      "tag": "0005_drop_message_content",
+      "breakpoints": true
     }
   ]
 }

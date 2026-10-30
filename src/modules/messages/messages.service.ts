@@ -28,6 +28,10 @@ import {
   SearchMessagesQueryDto,
   SendMessageDto,
 } from './messages.model';
+import {
+  decryptMessageContent,
+  encryptMessageContent,
+} from '../../common/utils/message-crypto.util';
 
 @Injectable()
 export class MessagesService {
@@ -78,7 +82,7 @@ export class MessagesService {
         conversation_id: conversation.id,
         sender_id: currentUserId,
         type: dto.type ?? message_type.text,
-        content: dto.content,
+        ...encryptMessageContent(dto.content),
         replied_message_id: repliedMessage?.id,
         attachments: dto.attachments?.length
           ? {
@@ -225,20 +229,35 @@ export class MessagesService {
     });
   }
 
+  // Content is encrypted, so matching happens here instead of in SQL.
   private async search(
     currentUserId: string,
     query: SearchMessagesQueryDto,
     scope: Prisma.messagesWhereInput,
   ): Promise<MessageListResponseDto> {
     const limit = query.limit ?? 20;
+    const term = query.q.toLowerCase();
 
-    const found = await this.prismaService.messages.findMany({
+    const candidates = await this.prismaService.messages.findMany({
       where: {
         ...scope,
         deleted_at: null,
-        content: { contains: query.q },
+        message_conent: { not: null },
         ...(query.cursor ? { id: { lt: query.cursor } } : {}),
       },
+      select: { id: true, message_conent: true, message_key: true },
+      orderBy: { id: 'desc' },
+    });
+
+    const matchedIds = candidates
+      .filter((message) =>
+        decryptMessageContent(message)?.toLowerCase().includes(term),
+      )
+      .slice(0, limit)
+      .map((message) => message.id);
+
+    const found = await this.prismaService.messages.findMany({
+      where: { id: { in: matchedIds } },
       include: {
         replied_message: true,
         attachments: true,
@@ -247,7 +266,6 @@ export class MessagesService {
         deliveries: true,
       },
       orderBy: { id: 'desc' },
-      take: limit,
     });
 
     const next_cursor =
@@ -470,7 +488,10 @@ export class MessagesService {
 
     const updated = await this.prismaService.messages.update({
       where: { id: message.id },
-      data: { content: dto.content, edited_at: new Date() },
+      data: {
+        ...encryptMessageContent(dto.content),
+        edited_at: new Date(),
+      },
       include: {
         replied_message: true,
         attachments: true,
@@ -510,7 +531,11 @@ export class MessagesService {
       }),
       this.prismaService.messages.update({
         where: { id: message.id },
-        data: { content: null, deleted_at: new Date() },
+        data: {
+          message_conent: null,
+          message_key: null,
+          deleted_at: new Date(),
+        },
       }),
     ]);
 
@@ -557,7 +582,8 @@ export class MessagesService {
         conversation_id: targetConversation.id,
         sender_id: currentUserId,
         type: source.type ?? message_type.text,
-        content: source.content,
+        message_conent: source.message_conent,
+        message_key: source.message_key,
         original_sender_id: originalSenderId,
         attachments: source.attachments.length
           ? {

@@ -126,7 +126,8 @@ model messages {
   conversation_id    Int
   sender_id          String        @db.VarChar(255)
   type               message_type?
-  content            String?       @db.Text
+  message_conent     String?       @db.Text            // Message after generate encrypted content
+  message_key        String?       @db.VarChar(255)    // Message key for decrypt message content
   replied_message_id Int?
   edited_at          DateTime?
   deleted_at         DateTime?

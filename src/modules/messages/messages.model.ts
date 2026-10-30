@@ -21,6 +21,7 @@ import type {
   messages,
 } from '../../../generated/prisma/client';
 import { attachment_type, message_type } from '../../../generated/prisma/enums';
+import { decryptMessageContent } from '../../common/utils/message-crypto.util';
 
 export class AttachmentInputDto {
   @ApiProperty({
@@ -242,9 +243,20 @@ export class SearchMessagesQueryDto {
   limit?: number;
 }
 
+type RepliedMessageInput = Pick<
+  messages,
+  | 'id'
+  | 'hash'
+  | 'sender_id'
+  | 'type'
+  | 'message_conent'
+  | 'message_key'
+  | 'created_at'
+>;
+
 export class RepliedMessageDto implements Pick<
   messages,
-  'id' | 'hash' | 'sender_id' | 'type' | 'content' | 'created_at'
+  'id' | 'hash' | 'sender_id' | 'type' | 'created_at'
 > {
   @ApiProperty({ description: 'The internal id of the message.' })
   id: number;
@@ -274,17 +286,12 @@ export class RepliedMessageDto implements Pick<
   @ApiProperty({ description: 'When the message was sent.' })
   created_at: Date;
 
-  constructor(
-    message: Pick<
-      messages,
-      'id' | 'hash' | 'sender_id' | 'type' | 'content' | 'created_at'
-    >,
-  ) {
+  constructor(message: RepliedMessageInput) {
     this.id = message.id;
     this.hash = message.hash;
     this.sender_id = message.sender_id;
     this.type = message.type;
-    this.content = message.content;
+    this.content = decryptMessageContent(message);
     this.created_at = message.created_at;
   }
 }
@@ -296,7 +303,8 @@ type MessageInput = Pick<
   | 'conversation_id'
   | 'sender_id'
   | 'type'
-  | 'content'
+  | 'message_conent'
+  | 'message_key'
   | 'replied_message_id'
   | 'edited_at'
   | 'deleted_at'
@@ -306,10 +314,7 @@ type MessageInput = Pick<
   | 'original_sender_id'
   | 'created_at'
 > & {
-  replied_message?: Pick<
-    messages,
-    'id' | 'hash' | 'sender_id' | 'type' | 'content' | 'created_at'
-  > | null;
+  replied_message?: RepliedMessageInput | null;
   attachments?: Pick<message_attachments, 'id' | 'file_url' | 'file_type'>[];
   reactions?: Pick<message_reactions, 'user_id' | 'reaction' | 'created_at'>[];
   reads?: Pick<message_reads, 'user_id' | 'read_at'>[];
@@ -323,7 +328,6 @@ export class MessageResponseDto implements Pick<
   | 'conversation_id'
   | 'sender_id'
   | 'type'
-  | 'content'
   | 'replied_message_id'
   | 'edited_at'
   | 'deleted_at'
@@ -452,7 +456,7 @@ export class MessageResponseDto implements Pick<
     this.conversation_id = message.conversation_id;
     this.sender_id = message.sender_id;
     this.type = message.type;
-    this.content = message.content;
+    this.content = decryptMessageContent(message);
     this.replied_message_id = message.replied_message_id;
     this.replied_message = message.replied_message
       ? new RepliedMessageDto(message.replied_message)
