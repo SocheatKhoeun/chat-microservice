@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Added
+- `src/common/middleware/request-log.middleware.ts` (`RequestLogMiddleware`) — prints one console line
+  per HTTP request (method, path, status, duration, user, client, ip) under the `RequestLog`
+  context; nothing is stored in the database. Query strings, bodies and auth headers are left out.
 - `src/modules/conversations/` (`ConversationsModule`) — 1:1 direct chat, conversation side:
   - `POST /api/v1/conversations/direct` — starts (or resumes) a direct conversation with another
     user identified by `external_id`, always sending an initial `message` in the same call so the
