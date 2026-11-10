@@ -143,10 +143,13 @@ bodies are JSON. Error responses follow the shape in [§6](#6-error-handling).
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/v1/conversations` | List your conversations (the "chat list"). |
+| `GET` | `/v1/conversations/unread` | Same list, only conversations with unread messages. |
 | `POST` | `/v1/conversations/direct` | Start (or resume) a 1:1 conversation. |
 | `POST` | `/v1/conversations/group` | Create a group conversation. |
 | `PATCH` | `/v1/conversations/:hash` | Update group name/description/avatar. |
 | `PATCH` | `/v1/conversations/:hash/settings` | Mute/archive/pin *this conversation* for yourself. |
+| `POST` | `/v1/conversations/:hash/pin` | Pin a conversation in "All chats" (returns a message). |
+| `POST` | `/v1/conversations/:hash/unpin` | Unpin it (returns a message). |
 | `GET` | `/v1/conversations/:hash/members` | List members (works for direct conversations too). |
 | `POST` | `/v1/conversations/:hash/members` | Add members to a group. |
 | `DELETE` | `/v1/conversations/:hash/members/:user_id` | Remove a member, or leave (pass your own id). |
@@ -183,9 +186,13 @@ Query: `cursor?` (number, older-than-this-id pagination), `take?` (default
 - `total_unread_conversations` is the app-icon-badge number: how many
   **non-archived** conversations have ≥1 unread message — not a raw
   message tally.
-- Pinned conversations sort first; this ordering is exact on page 1, not
-  guaranteed exact past page 1 if you've pinned more conversations than one
-  page holds (an edge case, not expected in normal use).
+- **Order:** page 1 (no `cursor`) is every pinned conversation, then every
+  conversation with unread messages, then the newest `take` of the rest —
+  each group newest conversation first. `next_cursor` pages through **the
+  rest only**, so a pinned or unread conversation never repeats on a later
+  page. Page 1 can therefore hold more than `take` items. A conversation that
+  becomes read or unread between page loads can move groups, so de-duplicate
+  by `hash` and refresh page 1 to re-sort.
 
 #### `POST /v1/conversations/direct`
 
@@ -243,6 +250,34 @@ Any member, self-only (you can't set these for someone else). Body: any of
   "pinned_at": null
 }
 ```
+
+#### `GET /v1/conversations/unread`
+
+Same query (`cursor?`, `take?`, `archived?`), response, order and paging as
+`GET /v1/conversations`, but `data` holds only conversations with at least
+one unread message (`unread_count > 0`). With the default `archived=false`
+it lists unread **non-archived** conversations; pass `archived=true` for
+unread archived ones. `total_unread_conversations` is the same app badge as
+in the full list.
+
+#### `POST /v1/conversations/:hash/pin` / `POST /v1/conversations/:hash/unpin`
+
+Pin or unpin a conversation for yourself in "All chats" — the same
+`is_pinned` that `PATCH /settings` sets. No body.
+
+**Response** `201`:
+```json
+{ "message": "Conversation pinned!||បានខ្ទាស់ការសន្ទនារួចរាល់!" }
+```
+(`"Conversation unpinned!||បានដោះខ្ទាស់ការសន្ទនារួចរាល់!"` for unpin.)
+
+- Already pinned (or already unpinned): same `201`, nothing changes.
+- When something does change, your other devices get
+  `conversation:settings_updated` ([§4.5](#45-group--organization-events)).
+- Pinned conversations sort first in the list, then by conversation id
+  (newest first) — a new pin is not moved above older pins. There is no
+  pin limit.
+- `404` unknown conversation, `403` not a member.
 
 #### `GET /v1/conversations/:hash/members`
 
@@ -517,6 +552,233 @@ Max 25MB. `attachment_type` is auto-detected from the file's mimetype.
 Drop straight into a message's `attachments` array. This is metadata-only
 storage — there's no separate "confirm attachment" step.
 
+### 3.7 Folders
+
+Custom chat folders (like Telegram's): a named, ordered list of hand-picked
+conversations, direct or group. "All chats" is **not** a folder — it's the
+normal `GET /v1/conversations` list; show it as the first tab yourself.
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/v1/folders` | Your folders in tab order, with unread badges. |
+| `GET` | `/v1/folders/:folder_hash` | A folder's conversations (same shape as the chat list). |
+| `POST` | `/v1/folders` | Create a folder. |
+| `PATCH` | `/v1/folders/order` | Reorder your folders. |
+| `PATCH` | `/v1/folders/:folder_hash` | Rename, change emoji, or replace its conversations. |
+| `DELETE` | `/v1/folders/:folder_hash` | Delete a folder (its conversations are untouched). |
+| `POST` | `/v1/folders/:folder_hash/conversations` | Add conversations. |
+| `DELETE` | `/v1/folders/:folder_hash/conversations/:conversation_hash` | Remove one conversation. |
+| `POST` | `/v1/folders/:folder_hash/read` | Mark every conversation in the folder as read. |
+| `POST` | `/v1/folders/:folder_hash/conversations/:conversation_hash/pin` | Pin a conversation in this folder only. |
+| `POST` | `/v1/folders/:folder_hash/conversations/:conversation_hash/unpin` | Unpin it in this folder. |
+
+Limits: 10 folders per user and 100 conversations per folder by default
+(server settings `folder_max_per_user` / `folder_max_conversations`). Folder
+names are 1–12 characters after trimming and may repeat; `emoji` is any
+string up to 16 characters, or `null`.
+
+#### The folder shape
+
+Returned by `GET /v1/folders` (inside `folders`), `POST /v1/folders`,
+`PATCH /v1/folders/:folder_hash` and `POST /v1/folders/:folder_hash/conversations`:
+```json
+{
+  "hash": "XFfwbouUmznVVccd",
+  "name": "Work",
+  "emoji": "💼",
+  "position": 1,
+  "conversations": ["GPr3Si8I6GEkWJiQ", "rFHW2HHECCKshiAV"],
+  "pinned_conversations": [],
+  "unread_count": 2
+}
+```
+- `position` — tab order, `1` = first folder (after "All chats").
+- `conversations` — hashes of the folder's conversations you're still a
+  member of, in the order they were added. Conversations you leave drop out
+  automatically.
+- `unread_count` — the folder's badge: how many of its conversations have
+  unread messages (archived and muted ones included). It's a count of
+  conversations, like `total_unread_conversations`, not of messages.
+- `pinned_conversations` — the folder's own pins, in pin order (top first,
+  max 5). They're separate from "All chats" pins: pinning in a folder doesn't
+  change `GET /v1/conversations`, and "All chats" pins don't show in folders.
+
+#### `GET /v1/folders`
+
+Query: `skip?` (default 0), `take?` (default 20, max 100).
+
+```json
+{
+  "total": 3,
+  "folders": [ /* folder shape, ordered by position */ ],
+  "all_chats_unread_count": 4
+}
+```
+`all_chats_unread_count` is the badge for your "All chats" tab — the same
+number as `total_unread_conversations` in `GET /v1/conversations`.
+
+#### `GET /v1/folders/:folder_hash`
+
+Query: `cursor?`, `take?` (default 30, max 100) — same paging as
+`GET /v1/conversations`. **Response** `200` is exactly the chat-list shape
+(`data`, `next_cursor`, `total_unread_conversations`), so you can reuse the
+same list screen and models for every tab. Differences from "All chats":
+- **Archived conversations are included** — the user put them there on purpose.
+- `total_unread_conversations` counts this folder's conversations (archived included).
+- Same order as "All chats", with the folder's own pins: page 1 is the
+  folder's pins (pin order), then its unread conversations, then the newest
+  `take` of the rest; the cursor pages through the rest only.
+- `is_pinned` means pinned **in this folder**; the "All chats" pin is ignored here.
+
+#### `POST /v1/folders`
+
+```json
+{ "name": "Work", "emoji": "💼", "conversations": ["GPr3Si8I6GEkWJiQ"] }
+```
+`conversations` must have at least one hash; duplicates are ignored. The
+folder is added at the end (`position = last + 1`). **Response** `201` —
+folder shape.
+
+#### `PATCH /v1/folders/order`
+
+```json
+{ "folder_hashes": ["z70GFd7hgKl9EVUc", "XFfwbouUmznVVccd", "GYkbe0brt8ZKFfDM"] }
+```
+List **every** one of your folders exactly once, top (position 1) to bottom
+— e.g. straight from your drag-to-reorder UI. **Response** `200` — same as
+`GET /v1/folders`. A missing, duplicate or unknown hash → `400`, nothing changes.
+
+#### `PATCH /v1/folders/:folder_hash`
+
+Any of `name`, `emoji`, `conversations` (only given fields change; send
+`"emoji": null` to remove the emoji). `conversations` **replaces** the whole
+list. **Response** `200` — folder shape.
+
+#### `DELETE /v1/folders/:folder_hash`
+
+**Response** `200`: `{ "message": "Folder deleted!||លុបថតរួចរាល់!" }`. The
+remaining folders' `position`s are renumbered 1..n, so refetch the list.
+
+#### `POST /v1/folders/:folder_hash/conversations`
+
+`{ "conversations": ["r389BtQg8YyNGYOF"] }` — ones already in the folder are
+ignored. **Response** `201` — folder shape.
+
+#### `DELETE /v1/folders/:folder_hash/conversations/:conversation_hash`
+
+**Response** `200`:
+`{ "message": "Conversation removed from folder!||បានដកការសន្ទនាចេញពីថតរួចរាល់!" }`.
+A folder can't become empty: removing its last conversation is a `400` —
+delete the folder instead. Removing a pinned conversation also removes its pin.
+
+#### `POST /v1/folders/:folder_hash/conversations/:conversation_hash/pin` / `.../unpin`
+
+Pin or unpin a conversation **in this folder only** — "All chats" and other
+folders are not affected. No body.
+
+**Response** `201`:
+```json
+{ "message": "Conversation pinned!||បានខ្ទាស់ការសន្ទនារួចរាល់!" }
+```
+(`"Conversation unpinned!||បានដោះខ្ទាស់ការសន្ទនារួចរាល់!"` for unpin.)
+
+- A new pin goes **on top**; the folder's other pins move down one. Unpin
+  keeps the other pins in order.
+- Max 5 pins per folder; a 6th is a `400`.
+- Already pinned (or not pinned, for unpin): same `201`, nothing changes.
+- The conversation must be in the folder, else `404`.
+- Your other devices get `folders:updated`.
+
+#### `POST /v1/folders/:folder_hash/read`
+
+Marks every unread conversation in the folder as read (archived ones
+included). Each conversation goes through the normal read flow, so senders
+get `message:read` read receipts. No body. **Response** `201`:
+```json
+{ "marked": 7 }
+```
+`marked` is the number of messages marked read (`0` if nothing was unread).
+
+#### Folder errors
+
+| Status | `message` (English half) | When |
+|---|---|---|
+| `400` | class-validator messages | Bad body/query (e.g. empty name, name over 12, empty `conversations`) |
+| `400` | `You can have at most 10 folders!` | Creating one folder too many |
+| `400` | `A folder can have at most 100 conversations!` | Create, PATCH or add would pass the limit |
+| `400` | `A folder must include at least one conversation!` | Removing the last conversation |
+| `400` | `Folder order must list each of your folders once!` | Bad `folder_hashes` in reorder |
+| `400` | `You can pin up to 5 conversations that are in this folder!` | Pinning a 6th conversation in a folder |
+| `404` | `Folder not found!` | Unknown, deleted, or someone else's folder |
+| `404` | `Conversation not found!` | A conversation hash you're not an active member of, or not in the folder (remove, pin, unpin) |
+
+The two limit messages always say 10 / 100, even if the server limits are
+set differently.
+
+#### Keeping folders in sync
+
+- After any folder change on one device, your **other** devices get
+  `folders:updated` (empty payload) — refetch `GET /v1/folders`.
+- Badges are computed when you fetch; there's no push when a message
+  arrives. Bump the badge locally on `message:new` for a conversation in that
+  folder (as in [§5.6](#56-unread-count)) and reconcile on the next
+  `GET /v1/folders`.
+
+### 3.8 Topics (groups only)
+
+Topics split a group into named threads, like Telegram forum topics.
+Messages outside any topic are in **General** (`topic_id: null`). Full design:
+[`GROUP_TOPICS.md`](./GROUP_TOPICS.md).
+
+| Method | Path | Who | Description |
+|---|---|---|---|
+| `GET` | `/v1/conversations/:hash/topics` | member | General + topics, latest activity first. |
+| `POST` | `/v1/conversations/:hash/topics` | owner/admin | Create: `{ name, emoji? }` → `201` topic. |
+| `PATCH` | `/v1/conversations/:hash/topics/:topic_hash` | owner/admin | Any of `name`, `emoji` (`null` removes), `is_closed`. |
+| `DELETE` | `/v1/conversations/:hash/topics/:topic_hash` | owner/admin | Delete (hides the topic and its messages). |
+
+`GET .../topics` response:
+```json
+{
+  "general": { "last_message": { /* MessageResponseDto */ }, "unread_count": 1 },
+  "data": [
+    {
+      "id": 12, "hash": "hSbiHEqtb6ivWR0m", "name": "Announcements", "emoji": "📢",
+      "is_closed": false, "created_by": "user_id",
+      "created_at": "...", "updated_at": "...",
+      "last_message": { /* MessageResponseDto or null */ }, "unread_count": 2
+    }
+  ]
+}
+```
+Create and update return the same topic shape with `last_message: null` and
+`unread_count: 0`.
+
+Opening a topic uses the normal message list:
+`GET /v1/conversations/:hash?topic_hash=<topic_hash>&limit=30` (then
+`&cursor=<next_cursor>`), or `?topic_hash=general` for General. The response is
+the usual `{ data, next_cursor }`, so the chat screen renders a topic as-is;
+the topic's name and badge come from the topic list.
+
+**Messages in topics** — all fields optional, so older app versions work unchanged:
+- **Send** (`POST /v1/conversations/:hash` or WS `message:send`): add
+  `topic_hash`; omit it (or send `"general"`) for General.
+- **List** (`GET /v1/conversations/:hash` or WS `list_messages`):
+  `?topic_hash=<hash>` for one topic, `?topic_hash=general` for General; omit
+  for every visible message (the old behaviour).
+- **Read** (WS `message:read`): add `topic_hash` to mark only that topic (or
+  `"general"`); omit to mark the whole conversation. The ack and the
+  `message:read` broadcast include `topic_hash` (null when omitted).
+- Every message now has `topic_id` (a topic's `id`, or null). Use it to place
+  `message:new` in the right topic.
+
+**Rules:** only the owner and admins post in a **closed** topic (`403 This
+topic is closed!` for members). A reply must be in the same topic as the
+message it replies to (`400`). Forwarded messages land in General. A deleted
+topic's messages disappear from every list, search, unread count and
+`last_message`. Topics don't exist in direct chats (`400`). Unknown, deleted or
+another group's topic: `404 Topic not found!`.
+
 ---
 
 ## 4. WebSocket API reference
@@ -692,9 +954,13 @@ same time:
 | `conversation:settings_updated` | **Your own other devices only** — you muted/archived/pinned a conversation | Full `ConversationSettingsDto` |
 | `user:blocked` | **You** blocked someone (your other devices only — the blocked user is never told) | `{ user_id, created_at }` |
 | `user:unblocked` | Same, for unblocking | `{ user_id }` |
+| `folders:updated` | **Your own other devices only** — you created, edited, reordered or deleted a folder, or changed its conversations or pins | `{}` — refetch `GET /v1/folders` |
+| `topic:created` | A topic was created in a group you're in | `{ conversation_hash, topic }` |
+| `topic:updated` | A topic was renamed, its emoji changed, or it was closed/reopened | `{ conversation_hash, topic }` |
+| `topic:deleted` | A topic was deleted — remove it and its messages | `{ conversation_hash, topic_hash }` |
 
-`conversation:settings_updated`/`user:blocked`/`user:unblocked` are the
-three events that go **only** to your own personal room (multi-device
+`conversation:settings_updated`/`user:blocked`/`user:unblocked`/`folders:updated` are the
+four events that go **only** to your own personal room (multi-device
 sync), never broadcast to anyone else — worth knowing so you don't wire up
 a listener expecting other members to see them.
 

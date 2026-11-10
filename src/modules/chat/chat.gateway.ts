@@ -277,6 +277,7 @@ export class ChatGateway
         type: dto.type,
         replied_message_hash: dto.replied_message_hash,
         attachments: dto.attachments,
+        topic_hash: dto.topic_hash,
       });
     });
   }
@@ -292,6 +293,7 @@ export class ChatGateway
       return this.messagesService.markConversationRead(
         user.id,
         dto.conversation_hash,
+        dto.topic_hash,
       );
     });
   }

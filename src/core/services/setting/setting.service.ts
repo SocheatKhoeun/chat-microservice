@@ -110,6 +110,34 @@ export class SettingService {
     };
   }
 
+  // Folder limits. A missing or invalid value falls back to the default.
+  async getFolderLimits() {
+    const settings = await this.prismaService.settings.findMany({
+      where: {
+        key: { in: ['folder_max_per_user', 'folder_max_conversations'] },
+      },
+    });
+
+    const settingsMap: Record<string, string> = {};
+    settings.forEach((setting) => {
+      if (setting.key && setting.value)
+        settingsMap[setting.key] = setting.value;
+    });
+
+    const positiveInt = (value: string | undefined, fallback: number) => {
+      const parsed = Number(value);
+      return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+    };
+
+    return {
+      maxFolders: positiveInt(settingsMap['folder_max_per_user'], 10),
+      maxConversations: positiveInt(
+        settingsMap['folder_max_conversations'],
+        100,
+      ),
+    };
+  }
+
   async getS3PublicUrl() {
     const settings = await this.prismaService.settings.findUnique({
       where: { key: 's3_public_url' },
