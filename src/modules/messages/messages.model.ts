@@ -21,6 +21,7 @@ import type {
   messages,
 } from '../../../generated/prisma/client';
 import { attachment_type, message_type } from '../../../generated/prisma/enums';
+import { decryptMessageContent } from '../../common/utils/message-crypto.util';
 
 export class AttachmentInputDto {
   @ApiProperty({
@@ -150,6 +151,15 @@ export class SendMessageDto {
 
   @ApiPropertyOptional({
     description:
+      'Post into this group topic (its hash). Omit for General (no topic).',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  topic_hash?: string;
+
+  @ApiPropertyOptional({
+    description:
       'Media attachments for this message (already uploaded elsewhere; this just records the URLs).',
     type: [AttachmentInputDto],
   })
@@ -211,6 +221,15 @@ export class ListMessagesQueryDto {
   @Min(1)
   @Max(100)
   limit?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Only this group topic (its hash), or "general" for messages outside any topic. Omit for all messages.',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  topic_hash?: string;
 }
 
 export class SearchMessagesQueryDto {
@@ -242,9 +261,20 @@ export class SearchMessagesQueryDto {
   limit?: number;
 }
 
+type RepliedMessageInput = Pick<
+  messages,
+  | 'id'
+  | 'hash'
+  | 'sender_id'
+  | 'type'
+  | 'message_conent'
+  | 'message_key'
+  | 'created_at'
+>;
+
 export class RepliedMessageDto implements Pick<
   messages,
-  'id' | 'hash' | 'sender_id' | 'type' | 'content' | 'created_at'
+  'id' | 'hash' | 'sender_id' | 'type' | 'created_at'
 > {
   @ApiProperty({ description: 'The internal id of the message.' })
   id: number;
@@ -274,17 +304,12 @@ export class RepliedMessageDto implements Pick<
   @ApiProperty({ description: 'When the message was sent.' })
   created_at: Date;
 
-  constructor(
-    message: Pick<
-      messages,
-      'id' | 'hash' | 'sender_id' | 'type' | 'content' | 'created_at'
-    >,
-  ) {
+  constructor(message: RepliedMessageInput) {
     this.id = message.id;
     this.hash = message.hash;
     this.sender_id = message.sender_id;
     this.type = message.type;
-    this.content = message.content;
+    this.content = decryptMessageContent(message);
     this.created_at = message.created_at;
   }
 }
@@ -296,7 +321,8 @@ type MessageInput = Pick<
   | 'conversation_id'
   | 'sender_id'
   | 'type'
-  | 'content'
+  | 'message_conent'
+  | 'message_key'
   | 'replied_message_id'
   | 'edited_at'
   | 'deleted_at'
@@ -304,12 +330,10 @@ type MessageInput = Pick<
   | 'pinned_at'
   | 'pinned_by'
   | 'original_sender_id'
+  | 'topic_id'
   | 'created_at'
 > & {
-  replied_message?: Pick<
-    messages,
-    'id' | 'hash' | 'sender_id' | 'type' | 'content' | 'created_at'
-  > | null;
+  replied_message?: RepliedMessageInput | null;
   attachments?: Pick<message_attachments, 'id' | 'file_url' | 'file_type'>[];
   reactions?: Pick<message_reactions, 'user_id' | 'reaction' | 'created_at'>[];
   reads?: Pick<message_reads, 'user_id' | 'read_at'>[];
@@ -323,7 +347,6 @@ export class MessageResponseDto implements Pick<
   | 'conversation_id'
   | 'sender_id'
   | 'type'
-  | 'content'
   | 'replied_message_id'
   | 'edited_at'
   | 'deleted_at'
@@ -443,6 +466,14 @@ export class MessageResponseDto implements Pick<
   })
   original_sender_id: string | null;
 
+  @ApiPropertyOptional({
+    description:
+      'The group topic this message is in (a topic `id`); null = General (no topic).',
+    type: Number,
+    nullable: true,
+  })
+  topic_id: number | null;
+
   @ApiProperty({ description: 'When this message was sent.' })
   created_at: Date;
 
@@ -452,7 +483,7 @@ export class MessageResponseDto implements Pick<
     this.conversation_id = message.conversation_id;
     this.sender_id = message.sender_id;
     this.type = message.type;
-    this.content = message.content;
+    this.content = decryptMessageContent(message);
     this.replied_message_id = message.replied_message_id;
     this.replied_message = message.replied_message
       ? new RepliedMessageDto(message.replied_message)
@@ -474,6 +505,7 @@ export class MessageResponseDto implements Pick<
     this.pinned_by = message.pinned_by;
     this.is_forwarded = !!message.original_sender_id;
     this.original_sender_id = message.original_sender_id;
+    this.topic_id = message.topic_id;
     this.created_at = message.created_at;
   }
 }
@@ -495,14 +527,24 @@ export class MarkReadResultDto {
   })
   last_read_message_id: number | null;
 
+  @ApiPropertyOptional({
+    description:
+      'The topic that was marked read ("general" for General); null = the whole conversation.',
+    type: String,
+    nullable: true,
+  })
+  topic_hash: string | null;
+
   constructor(result: {
     conversation_hash: string;
     read_count: number;
     last_read_message_id: number | null;
+    topic_hash: string | null;
   }) {
     this.conversation_hash = result.conversation_hash;
     this.read_count = result.read_count;
     this.last_read_message_id = result.last_read_message_id;
+    this.topic_hash = result.topic_hash;
   }
 }
 

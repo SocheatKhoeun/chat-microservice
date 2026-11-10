@@ -12,6 +12,7 @@ import type { Prisma } from '../../../generated/prisma/client';
 import {
   conversation_type,
   message_type,
+  conversation_member_role,
 } from '../../../generated/prisma/enums';
 import { ConversationsService } from '../conversations/conversations.service';
 import { BlocksService } from '../blocks/blocks.service';
@@ -28,6 +29,10 @@ import {
   SearchMessagesQueryDto,
   SendMessageDto,
 } from './messages.model';
+import {
+  decryptMessageContent,
+  encryptMessageContent,
+} from '../../common/utils/message-crypto.util';
 
 @Injectable()
 export class MessagesService {
@@ -65,6 +70,24 @@ export class MessagesService {
         );
     }
 
+    const topic =
+      dto.topic_hash && dto.topic_hash !== 'general'
+        ? await this.findActiveTopic(conversation.id, dto.topic_hash)
+        : null;
+
+    if (topic?.is_closed) {
+      const member = conversation.members.find(
+        (m) => m.user_id === currentUserId && !m.left_at,
+      );
+      if (
+        member?.role !== conversation_member_role.owner &&
+        member?.role !== conversation_member_role.admin
+      )
+        throw new ForbiddenException(
+          'This topic is closed!||ប្រធានបទនេះត្រូវបានបិទ!',
+        );
+    }
+
     const repliedMessage = dto.replied_message_hash
       ? await this.assertRepliableMessage(
           conversation.id,
@@ -72,14 +95,20 @@ export class MessagesService {
         )
       : null;
 
+    if (repliedMessage && repliedMessage.topic_id !== (topic?.id ?? null))
+      throw new BadRequestException(
+        'You can only reply to a message in the same topic!||អ្នកអាចឆ្លើយតបតែសារក្នុងប្រធានបទដូចគ្នាប៉ុណ្ណោះ!',
+      );
+
     const created = await this.prismaService.messages.create({
       data: {
         hash: generateHash(),
         conversation_id: conversation.id,
         sender_id: currentUserId,
         type: dto.type ?? message_type.text,
-        content: dto.content,
+        ...encryptMessageContent(dto.content),
         replied_message_id: repliedMessage?.id,
+        topic_id: topic?.id ?? null,
         attachments: dto.attachments?.length
           ? {
               create: dto.attachments.map((a) => ({
@@ -105,17 +134,21 @@ export class MessagesService {
     return response;
   }
 
+  // topicHash: only that topic, or "general"; omit for the whole conversation
   async markConversationRead(
     currentUserId: string,
     conversationHash: string,
+    topicHash?: string,
   ): Promise<MarkReadResultDto> {
     const conversation = await this.conversationsService.assertMembership(
       conversationHash,
       currentUserId,
     );
+    const topicWhere = await this.topicWhere(conversation.id, topicHash);
 
     const unreadMessages = await this.prismaService.messages.findMany({
       where: {
+        ...topicWhere,
         conversation_id: conversation.id,
         sender_id: { not: currentUserId },
         reads: { none: { user_id: currentUserId } },
@@ -149,6 +182,7 @@ export class MessagesService {
         unreadMessages.length > 0
           ? unreadMessages[unreadMessages.length - 1].id
           : null,
+      topic_hash: topicHash ?? null,
     });
 
     this.broadcastToConversation(conversation, 'message:read', {
@@ -171,9 +205,11 @@ export class MessagesService {
     );
 
     const limit = query.limit ?? 20;
+    const topicWhere = await this.topicWhere(conversation.id, query.topic_hash);
 
     const found = await this.prismaService.messages.findMany({
       where: {
+        ...topicWhere,
         conversation_id: conversation.id,
         ...(query.cursor ? { id: { lt: query.cursor } } : {}),
       },
@@ -225,20 +261,36 @@ export class MessagesService {
     });
   }
 
+  // Content is encrypted, so matching happens here instead of in SQL.
   private async search(
     currentUserId: string,
     query: SearchMessagesQueryDto,
     scope: Prisma.messagesWhereInput,
   ): Promise<MessageListResponseDto> {
     const limit = query.limit ?? 20;
+    const term = query.q.toLowerCase();
 
-    const found = await this.prismaService.messages.findMany({
+    const candidates = await this.prismaService.messages.findMany({
       where: {
-        ...scope,
+        // skip messages in a deleted topic
+        AND: [scope, { OR: [{ topic_id: null }, { topic: { status: 1 } }] }],
         deleted_at: null,
-        content: { contains: query.q },
+        message_conent: { not: null },
         ...(query.cursor ? { id: { lt: query.cursor } } : {}),
       },
+      select: { id: true, message_conent: true, message_key: true },
+      orderBy: { id: 'desc' },
+    });
+
+    const matchedIds = candidates
+      .filter((message) =>
+        decryptMessageContent(message)?.toLowerCase().includes(term),
+      )
+      .slice(0, limit)
+      .map((message) => message.id);
+
+    const found = await this.prismaService.messages.findMany({
+      where: { id: { in: matchedIds } },
       include: {
         replied_message: true,
         attachments: true,
@@ -247,7 +299,6 @@ export class MessagesService {
         deliveries: true,
       },
       orderBy: { id: 'desc' },
-      take: limit,
     });
 
     const next_cursor =
@@ -470,7 +521,10 @@ export class MessagesService {
 
     const updated = await this.prismaService.messages.update({
       where: { id: message.id },
-      data: { content: dto.content, edited_at: new Date() },
+      data: {
+        ...encryptMessageContent(dto.content),
+        edited_at: new Date(),
+      },
       include: {
         replied_message: true,
         attachments: true,
@@ -510,7 +564,11 @@ export class MessagesService {
       }),
       this.prismaService.messages.update({
         where: { id: message.id },
-        data: { content: null, deleted_at: new Date() },
+        data: {
+          message_conent: null,
+          message_key: null,
+          deleted_at: new Date(),
+        },
       }),
     ]);
 
@@ -557,7 +615,8 @@ export class MessagesService {
         conversation_id: targetConversation.id,
         sender_id: currentUserId,
         type: source.type ?? message_type.text,
-        content: source.content,
+        message_conent: source.message_conent,
+        message_key: source.message_key,
         original_sender_id: originalSenderId,
         attachments: source.attachments.length
           ? {
@@ -618,6 +677,28 @@ export class MessagesService {
       );
 
     return message;
+  }
+
+  // Message filter for a topic: undefined = every visible message,
+  // "general" = no topic, else that topic (404 if it isn't an active topic here)
+  private async topicWhere(
+    conversationId: number,
+    topicHash?: string,
+  ): Promise<Prisma.messagesWhereInput> {
+    if (!topicHash)
+      return { OR: [{ topic_id: null }, { topic: { status: 1 } }] };
+    if (topicHash === 'general') return { topic_id: null };
+    const topic = await this.findActiveTopic(conversationId, topicHash);
+    return { topic_id: topic.id };
+  }
+
+  private async findActiveTopic(conversationId: number, topicHash: string) {
+    const topic = await this.prismaService.conversation_topics.findFirst({
+      where: { hash: topicHash, conversation_id: conversationId, status: 1 },
+    });
+    if (!topic)
+      throw new NotFoundException('Topic not found!||រកមិនឃើញប្រធានបទ!');
+    return topic;
   }
 
   private activeMemberIds(conversation: {

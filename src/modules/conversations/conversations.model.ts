@@ -337,6 +337,15 @@ export class ConversationSettingsDto {
   }
 }
 
+export class ConversationMessageResponseDto {
+  @ApiProperty({ example: 'Conversation pinned!||បានខ្ទាស់ការសន្ទនារួចរាល់!' })
+  message: string;
+
+  constructor(message: string) {
+    this.message = message;
+  }
+}
+
 export class CreateGroupConversationDto {
   @ApiProperty({ description: 'The group name.', maxLength: 255 })
   @IsString()

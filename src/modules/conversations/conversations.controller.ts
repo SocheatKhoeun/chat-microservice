@@ -23,6 +23,7 @@ import { OauthJwtGuard } from '../../common/guards/oauth-jwt/oauth-jwt.guard';
 import {
   AddGroupMembersDto,
   ConversationListResponseDto,
+  ConversationMessageResponseDto,
   ConversationResponseDto,
   ConversationSettingsDto,
   CreateGroupConversationDto,
@@ -52,6 +53,19 @@ export class ConversationsController {
     @Query() query: ListConversationsQueryDto,
   ) {
     return this.conversationsService.listConversations(req.user.id, query);
+  }
+
+  @Get('unread')
+  @ApiOperation({ summary: 'List conversations with unread messages.' })
+  @ApiOkResponse({ type: ConversationListResponseDto })
+  listUnreadConversations(
+    @Req() req: any,
+    @Query() query: ListConversationsQueryDto,
+  ) {
+    return this.conversationsService.listUnreadConversations(
+      req.user.id,
+      query,
+    );
   }
 
   @Post('direct')
@@ -115,6 +129,32 @@ export class ConversationsController {
       req.user.id,
       conversationHash,
       dto,
+    );
+  }
+
+  @Post(':conversation_hash/pin')
+  @ApiOperation({ summary: 'Pin a conversation.' })
+  @ApiCreatedResponse({ type: ConversationMessageResponseDto })
+  pinConversation(
+    @Req() req: any,
+    @Param('conversation_hash') conversationHash: string,
+  ) {
+    return this.conversationsService.pinConversation(
+      req.user.id,
+      conversationHash,
+    );
+  }
+
+  @Post(':conversation_hash/unpin')
+  @ApiOperation({ summary: 'Unpin a conversation.' })
+  @ApiCreatedResponse({ type: ConversationMessageResponseDto })
+  unpinConversation(
+    @Req() req: any,
+    @Param('conversation_hash') conversationHash: string,
+  ) {
+    return this.conversationsService.unpinConversation(
+      req.user.id,
+      conversationHash,
     );
   }
 
