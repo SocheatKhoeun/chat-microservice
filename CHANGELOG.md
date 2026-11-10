@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-11-10
+
 ### Added
 - `src/modules/folders/` (`FoldersModule`) — custom conversation folders, like Telegram's
   (`docs/CONVERSATION_FOLDERS.md`; mobile reference in `docs/MOBILE_INTEGRATION.md` §3.7):
