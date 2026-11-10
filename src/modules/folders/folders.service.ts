@@ -39,7 +39,7 @@ export class FoldersService {
   ): Promise<FolderListResponseDto> {
     const where = { user_id: currentUserId, status: 1 };
 
-    const [total, folders] = await Promise.all([
+    const [total, folders, memberships] = await Promise.all([
       this.prismaService.conversation_folders.count({ where }),
       this.prismaService.conversation_folders.findMany({
         where,
@@ -61,11 +61,33 @@ export class FoldersService {
           },
         },
       }),
+      this.prismaService.conversation_members.findMany({
+        where: { user_id: currentUserId, left_at: null },
+        select: { conversation_id: true, is_archived: true },
+      }),
     ]);
+
+    // One unread query over all the user's conversations; a badge counts the
+    // conversations with unread messages, like total_unread_conversations.
+    const unread = await this.conversationsService.unreadCountsByConversation(
+      currentUserId,
+      memberships.map((m) => m.conversation_id),
+    );
+    const countUnread = (conversationIds: number[]) =>
+      conversationIds.filter((id) => unread.has(id)).length;
 
     return new FolderListResponseDto(
       total,
-      folders.map((folder) => new FolderDto(folder)),
+      folders.map(
+        (folder) =>
+          new FolderDto(
+            folder,
+            countUnread(folder.items.map((item) => item.conversation.id)),
+          ),
+      ),
+      countUnread(
+        memberships.filter((m) => !m.is_archived).map((m) => m.conversation_id),
+      ),
     );
   }
 
@@ -154,7 +176,11 @@ export class FoldersService {
     });
 
     this.notifyFoldersUpdated(currentUserId);
-    return new FolderDto(folder);
+    const unread = await this.conversationsService.unreadCountsByConversation(
+      currentUserId,
+      folder.items.map((item) => item.conversation.id),
+    );
+    return new FolderDto(folder, unread.size);
   }
 
   async updateFolder(
@@ -217,7 +243,11 @@ export class FoldersService {
     });
 
     this.notifyFoldersUpdated(currentUserId);
-    return new FolderDto(updated);
+    const unread = await this.conversationsService.unreadCountsByConversation(
+      currentUserId,
+      updated.items.map((item) => item.conversation.id),
+    );
+    return new FolderDto(updated, unread.size);
   }
 
   // Set the order of all your folders. The list must name each of your active
@@ -344,7 +374,11 @@ export class FoldersService {
     });
 
     this.notifyFoldersUpdated(currentUserId);
-    return new FolderDto(updated);
+    const unread = await this.conversationsService.unreadCountsByConversation(
+      currentUserId,
+      updated.items.map((item) => item.conversation.id),
+    );
+    return new FolderDto(updated, unread.size);
   }
 
   // Remove one conversation (and its pin) from a folder.

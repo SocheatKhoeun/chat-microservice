@@ -57,7 +57,11 @@ export class FolderDto {
   })
   pinned_conversations: string[];
 
-  @ApiProperty({ description: 'Unread badge. Phase 2; always 0 for now.' })
+  @ApiProperty({
+    description:
+      "Unread badge: how many of this folder's conversations have unread messages (archived and muted included).",
+    example: 2,
+  })
   unread_count: number;
 
   constructor(
@@ -67,6 +71,7 @@ export class FolderDto {
     > & {
       items: FolderItem[];
     },
+    unreadCount: number,
   ) {
     this.hash = folder.hash;
     this.name = folder.name;
@@ -76,7 +81,7 @@ export class FolderDto {
     this.pinned_conversations = pinnedItems(folder.items).map(
       (item) => item.conversation.hash,
     );
-    this.unread_count = 0;
+    this.unread_count = unreadCount;
   }
 }
 
@@ -121,9 +126,21 @@ export class FolderListResponseDto {
   })
   folders: FolderDto[];
 
-  constructor(total: number, folders: FolderDto[]) {
+  @ApiProperty({
+    description:
+      'Total number of unread messages in all your non-archived conversations.',
+    example: 3,
+  })
+  all_chats_unread_count: number;
+
+  constructor(
+    total: number,
+    folders: FolderDto[],
+    allChatsUnreadCount: number,
+  ) {
     this.total = total;
     this.folders = folders;
+    this.all_chats_unread_count = allChatsUnreadCount;
   }
 }
 

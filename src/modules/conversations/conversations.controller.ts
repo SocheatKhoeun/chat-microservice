@@ -55,6 +55,22 @@ export class ConversationsController {
     return this.conversationsService.listConversations(req.user.id, query);
   }
 
+  @Get('unread')
+  @ApiOperation({
+    summary:
+      'List only conversations with unread messages. Same response and paging as the conversation list.',
+  })
+  @ApiOkResponse({ type: ConversationListResponseDto })
+  listUnreadConversations(
+    @Req() req: any,
+    @Query() query: ListConversationsQueryDto,
+  ) {
+    return this.conversationsService.listUnreadConversations(
+      req.user.id,
+      query,
+    );
+  }
+
   @Post('direct')
   @ApiOperation({
     summary: 'Start (or resume) a direct conversation with another user.',

@@ -104,7 +104,6 @@ folders, "hide folder tabs" setting.
   are stripped and ignored, not rejected, for every endpoint in the service.
   (`forbidNonWhitelisted` was left out: it would 400 any existing client
   that sends an extra field.)
-- Folder writes are rate-limited to 30 per minute per user → `429` (task 10).
 - Errors follow the service's existing style: a Nest HTTP exception whose
   `message` is `'English||Khmer'`, with no error code field (§5.4).
 
@@ -249,11 +248,16 @@ To set `emoji` back to none, send `"emoji": null` in PATCH.
 
 `conversations` lists only conversations the user is still an active member of.
 `pinned_conversations` lists the folder's pinned conversations in pin order
-(up to 5, independent of "All chats" pins). `unread_count` is phase 2 and is
-`0` for now.
+(up to 5, independent of "All chats" pins). `unread_count` is how many of the
+folder's conversations have unread messages, including archived and muted
+ones; it equals the folder list's `total_unread_conversations`.
 
 Folders start at position 1. "All chats" is not in the response; the client
-shows it first.
+shows it first. `GET /v1/folders` (and `PATCH /order`) also return
+`all_chats_unread_count`: how many of the user's non-archived conversations
+have unread messages, the badge for "All chats" (same as
+`total_unread_conversations` in `GET /v1/conversations`). Badges are computed when the
+folders are fetched; a new message doesn't emit `folders:updated`.
 
 ### 5.4 Errors
 
@@ -282,7 +286,6 @@ the service already throws.
 | UNAUTHORIZED | 401 | *existing* `OauthJwtGuard` messages | Missing, invalid or expired JWT |
 | FOLDER_NOT_FOUND | 404 | `Folder not found!\|\|រកមិនឃើញថត!` | Missing, soft-deleted (`status = 0`), or another user's (404, not 403, so ids don't leak) |
 | CONVERSATION_NOT_FOUND | 404 | *existing* `Conversation not found!\|\|រកមិនឃើញការសន្ទនា!` (`assertMembership`) | Hash the user isn't an active member of |
-| RATE_LIMITED | 429 | `Too many requests. Please try again later!\|\|សំណើច្រើនពេក។ សូមព្យាយាមម្តងទៀតនៅពេលក្រោយ!` | More than 30 folder writes per minute per user (override the throttler's default message) |
 
 ### 5.5 Socket events
 
@@ -319,7 +322,7 @@ on it, and it's the first interactive transaction in this codebase.
 ### Phase 1 — core folders
 
 - [ ] **1. Confirm decisions.** Agree on the limits (10 folders, 100 conversations,
-  5 pins, 30 writes/min) and the open questions in §7. Already decided:
+  5 pins) and the open questions in §7. Already decided:
   hand-picked folders only (no rules or excluded conversations), and the existing
   `'English||Khmer'` error format with no codes.
   - Done when: §7 is answered or explicitly deferred.
@@ -371,10 +374,8 @@ on it, and it's the first interactive transaction in this codebase.
 - [ ] **9. Device sync.** Emit `folders:updated` after each write via
   `notifyUser`, inside `safeBroadcast`.
   - Done when: a second socket for the same user receives the event; other users don't.
-- [ ] **10. Rate limit.** Add `@nestjs/throttler` (no rate limiting exists in
-  the service today) and apply 30 writes / minute / user to the folder write
-  routes, keyed on `req.user.id`, with the §5.4 bilingual 429 message.
-  - Done when: the 31st write in a minute returns 429; reads are not limited.
+- [x] ~~**10. Rate limit.**~~ Dropped on 2026-11-10: not needed. Folder
+  routes have no rate limit, as with the rest of the service.
 - [ ] **11. Docs.** Swagger decorators on all routes, CHANGELOG entry, add the
   endpoints to `MOBILE_INTEGRATION.md`.
 
@@ -388,11 +389,12 @@ on it, and it's the first interactive transaction in this codebase.
   Removing a conversation from the folder also removes its pin.
   - Done when: folder pins don't change "All chats" pins and vice versa, and
     a pinned conversation never appears on a second page.
-- [ ] **13. Unread badges.** Make `ConversationsService.unreadCountsByConversation`
+- [x] **13. Unread badges.** Make `ConversationsService.unreadCountsByConversation`
   public (it's `private` today). In `GET /v1/folders`, call it once over
   all the user's active conversations, then sum per folder in memory (no query per
   folder). "All chats" badge = sum over non-archived conversations.
-  - Done when: badge equals the sum of `unread_count` in that folder's list.
+  - Done when: badge equals `total_unread_conversations` of that folder's list
+    (it counts conversations with unread messages, not messages).
 - [ ] **14. Mark folder as read.** `POST /:folder_hash/read` resolves the folder's conversations
   and calls the existing `MessagesService.markConversationRead(userId, hash)`
   for each one that has unread messages. That already writes `message_reads`
@@ -417,4 +419,4 @@ Changed on 2026-11-10: the folder limits come from the `settings` table via
 `SettingService.getFolderLimits()` — `folder_max_per_user` (default 10) and
 `folder_max_conversations` (default 100). A missing or invalid value uses the
 default. They apply to every OAuth client. The error messages are fixed text
-(10 / 100) and don't change with the settings. The 30 writes per minute rate limit is still planned as a constant.
+(10 / 100) and don't change with the settings.

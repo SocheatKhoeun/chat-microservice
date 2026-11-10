@@ -42,7 +42,7 @@ those features are implemented.
 - Per-folder unread counts and mark-as-read (Phase 2)
 - Add / remove a conversation from folders via the conversation's menu (Phase 2)
 - Multi-device synchronization and version conflicts
-- API validation, authorization, rate limiting, security, performance, UI/UX
+- API validation, authorization, security, performance, UI/UX
 
 ### Out of scope
 
@@ -308,7 +308,6 @@ message for each is in spec §5.4. Check status + message.
 | FOLDER_NOT_FOUND | 404 | Folder missing, soft-deleted, or another user's |
 | CONVERSATION_NOT_FOUND | 404 | User isn't an active member (existing "Conversation not found!" message) |
 | FOLDERS_VERSION_CONFLICT | 409 | Stale `version`; body also has `version` and `folders` |
-| RATE_LIMITED | 429 | More than 30 folder writes per minute |
 
 ### 5.12 Security
 
@@ -327,7 +326,6 @@ message for each is in spec §5.4. Check status + message.
 | SEC-009 | Unexpected DTO field (e.g. `user_id`) | Field is stripped and ignored; request otherwise succeeds; the folder belongs to the caller | P1 | Not run |
 | SEC-010 | Send an old or future `version` | 409 FOLDERS_VERSION_CONFLICT | P1 | Not run |
 | SEC-013 | Use another user's folder hash, or a numeric folder `id` in place of a hash | 404; no data leaked; no response contains a numeric folder `id` | P0 | Not run |
-| SEC-014 | 31 folder writes within one minute | 31st returns 429 (requires spec task 10) | P1 | Not run |
 | SEC-015 | Oversized `conversations` array (1,000 items) | 400 FOLDER_CONVERSATIONS_LIMIT | P1 | Not run |
 
 Also check:
@@ -481,8 +479,8 @@ update the affected expected results:
 1. Native-speaker review of the Khmer messages in spec §5.4 (every case
    that checks an error message).
 
-Already settled: limits are fixed in code (10 folders, 100 conversations,
-5 pins, 30 writes per minute); duplicate folder names are allowed (CF-008);
+Already settled: limits are 10 folders and 100 conversations (from the
+`settings` table), 5 pins; there is no rate limit; duplicate folder names are allowed (CF-008);
 folders are hand-picked only (no automatic rules, excluded
 conversations or suggested folders), and contacts, bots and channels aren't
 supported.

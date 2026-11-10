@@ -160,6 +160,48 @@ export class ConversationsService {
     });
   }
 
+  // Only the conversations with unread messages (a message from someone else
+  // that you haven't read). Same response, order and paging as listConversations.
+  async listUnreadConversations(
+    currentUserId: string,
+    query: ListConversationsQueryDto,
+  ): Promise<ConversationListResponseDto> {
+    const limit = query.take ?? 30;
+    const archived = query.archived ?? false;
+
+    const items = await this.buildConversationListItems(
+      currentUserId,
+      {
+        is_archived: archived,
+        ...(query.cursor ? { conversation_id: { lt: query.cursor } } : {}),
+        conversation: {
+          messages: {
+            some: {
+              sender_id: { not: currentUserId },
+              reads: { none: { user_id: currentUserId } },
+            },
+          },
+        },
+      },
+      [{ is_pinned: 'desc' }, { conversation_id: 'desc' }],
+      limit,
+    );
+
+    const next_cursor =
+      items.length === limit ? items[items.length - 1].id : null;
+
+    const total_unread_conversations = await this.countUnreadConversations(
+      currentUserId,
+      { is_archived: false },
+    );
+
+    return new ConversationListResponseDto({
+      data: items,
+      next_cursor,
+      total_unread_conversations,
+    });
+  }
+
   async listConversationsWithPins(
     currentUserId: string,
     ids: { pinned: number[]; unpinned: number[] },
@@ -292,8 +334,8 @@ export class ConversationsService {
     });
   }
 
-  /** { conversation_id -> count of messages in it unread by this user }. */
-  private async unreadCountsByConversation(
+  // Count unread messages in each of the given conversations for the current user.
+  async unreadCountsByConversation(
     currentUserId: string,
     conversationIds: number[],
   ): Promise<Map<number, number>> {
