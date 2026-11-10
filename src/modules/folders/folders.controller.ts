@@ -40,9 +40,7 @@ export class FoldersController {
   constructor(private readonly foldersService: FoldersService) {}
 
   @Get()
-  @ApiOperation({
-    summary: 'List your folders by position, with skip/take paging.',
-  })
+  @ApiOperation({ summary: 'List your folders.' })
   @ApiOkResponse({ type: FolderListResponseDto })
   listFolders(@Req() req: any, @Query() query: ListFoldersQueryDto) {
     return this.foldersService.listFolders(req.user.id, query);
@@ -50,20 +48,14 @@ export class FoldersController {
 
   // Declared before the ':folder_hash' routes so 'order' is never read as a hash.
   @Patch('order')
-  @ApiOperation({
-    summary:
-      'Reorder your folders. Send every folder hash once, in the new order.',
-  })
+  @ApiOperation({ summary: 'Reorder your folders.' })
   @ApiOkResponse({ type: FolderListResponseDto })
   reorderFolders(@Req() req: any, @Body() dto: ReorderFoldersDto) {
     return this.foldersService.reorderFolders(req.user.id, dto);
   }
 
   @Get(':folder_hash')
-  @ApiOperation({
-    summary:
-      'Get a folder detail, including its conversations (with skip/take paging).',
-  })
+  @ApiOperation({ summary: "Get a folder's conversations." })
   @ApiOkResponse({ type: ConversationListResponseDto })
   getFolder(
     @Req() req: any,
@@ -74,20 +66,14 @@ export class FoldersController {
   }
 
   @Post()
-  @ApiOperation({
-    summary:
-      'Create a folder with a name, an optional emoji and 1-100 conversations.',
-  })
+  @ApiOperation({ summary: 'Create a folder.' })
   @ApiCreatedResponse({ type: FolderDto })
   createFolder(@Req() req: any, @Body() dto: CreateFolderDto) {
     return this.foldersService.createFolder(req.user.id, dto);
   }
 
   @Patch(':folder_hash')
-  @ApiOperation({
-    summary:
-      'Rename a folder, change its emoji, or replace its conversation list. Only the fields you pass change.',
-  })
+  @ApiOperation({ summary: 'Update a folder.' })
   @ApiOkResponse({ type: FolderDto })
   updateFolder(
     @Req() req: any,
@@ -98,19 +84,14 @@ export class FoldersController {
   }
 
   @Delete(':folder_hash')
-  @ApiOperation({
-    summary: 'Delete a folder. Its conversations are not touched.',
-  })
+  @ApiOperation({ summary: 'Delete a folder.' })
   @ApiOkResponse({ type: FolderMessageResponseDto })
   deleteFolder(@Req() req: any, @Param('folder_hash') folderHash: string) {
     return this.foldersService.deleteFolder(req.user.id, folderHash);
   }
 
   @Post(':folder_hash/conversations')
-  @ApiOperation({
-    summary:
-      'Add conversations to a folder. Ones already in it are ignored; the folder holds at most 100.',
-  })
+  @ApiOperation({ summary: 'Add conversations to a folder.' })
   @ApiOkResponse({ type: FolderDto })
   addConversations(
     @Req() req: any,
@@ -120,11 +101,38 @@ export class FoldersController {
     return this.foldersService.addConversations(req.user.id, folderHash, dto);
   }
 
+  @Post(':folder_hash/conversations/:conversation_hash/pin')
+  @ApiOperation({ summary: 'Pin a conversation in this folder.' })
+  @ApiCreatedResponse({ type: FolderMessageResponseDto })
+  pinConversation(
+    @Req() req: any,
+    @Param('folder_hash') folderHash: string,
+    @Param('conversation_hash') conversationHash: string,
+  ) {
+    return this.foldersService.pinConversation(
+      req.user.id,
+      folderHash,
+      conversationHash,
+    );
+  }
+
+  @Post(':folder_hash/conversations/:conversation_hash/unpin')
+  @ApiOperation({ summary: 'Unpin a conversation in this folder.' })
+  @ApiCreatedResponse({ type: FolderMessageResponseDto })
+  unpinConversation(
+    @Req() req: any,
+    @Param('folder_hash') folderHash: string,
+    @Param('conversation_hash') conversationHash: string,
+  ) {
+    return this.foldersService.unpinConversation(
+      req.user.id,
+      folderHash,
+      conversationHash,
+    );
+  }
+
   @Delete(':folder_hash/conversations/:conversation_hash')
-  @ApiOperation({
-    summary:
-      "Remove a conversation from a folder. A folder's last conversation can't be removed.",
-  })
+  @ApiOperation({ summary: 'Remove a conversation from a folder.' })
   @ApiOkResponse({ type: FolderMessageResponseDto })
   removeConversation(
     @Req() req: any,

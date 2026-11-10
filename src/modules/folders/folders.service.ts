@@ -381,6 +381,88 @@ export class FoldersService {
     return new FolderDto(updated, unread.size);
   }
 
+  // Pin a conversation in this folder only, on top of the folder's other pins
+  // (max 5). "All chats" pins are not touched. Already pinned: no change.
+  async pinConversation(
+    currentUserId: string,
+    folderHash: string,
+    conversationHash: string,
+  ): Promise<FolderMessageResponseDto> {
+    await this.prismaService.$transaction(async (tx) => {
+      const folder = await this.findActiveFolder(tx, currentUserId, folderHash);
+      const item = folder.items.find(
+        (row) => row.conversation.hash === conversationHash,
+      );
+
+      if (!item)
+        throw new NotFoundException(
+          'Conversation not found!||រកមិនឃើញការសន្ទនា!',
+        );
+      if (item.pin_position !== null) return;
+
+      const pinned = pinnedItems(folder.items);
+      if (pinned.length >= 5)
+        throw new BadRequestException(
+          'You can pin up to 5 conversations that are in this folder!||អ្នកអាចខ្ទាស់ការសន្ទនាដែលមានក្នុងថតនេះបានច្រើនបំផុត ៥!',
+        );
+
+      // New pin goes to 1; the folder's other pins move down one
+      for (const [index, row] of [item, ...pinned].entries())
+        await tx.conversation_folder_items.updateMany({
+          where: { folder_id: folder.id, conversation_id: row.conversation.id },
+          data: { pin_position: index + 1 },
+        });
+    });
+
+    this.notifyFoldersUpdated(currentUserId);
+    return new FolderMessageResponseDto(
+      'Conversation pinned!||បានខ្ទាស់ការសន្ទនារួចរាល់!',
+    );
+  }
+
+  // Unpin a conversation in this folder; its other pins keep their order.
+  // Not pinned: no change.
+  async unpinConversation(
+    currentUserId: string,
+    folderHash: string,
+    conversationHash: string,
+  ): Promise<FolderMessageResponseDto> {
+    await this.prismaService.$transaction(async (tx) => {
+      const folder = await this.findActiveFolder(tx, currentUserId, folderHash);
+      const item = folder.items.find(
+        (row) => row.conversation.hash === conversationHash,
+      );
+
+      if (!item)
+        throw new NotFoundException(
+          'Conversation not found!||រកមិនឃើញការសន្ទនា!',
+        );
+      if (item.pin_position === null) return;
+
+      await tx.conversation_folder_items.updateMany({
+        where: { folder_id: folder.id, conversation_id: item.conversation.id },
+        data: { pin_position: null },
+      });
+
+      // Close the gap: the remaining pins become 1..n in the same order
+      const rest = pinnedItems(folder.items).filter((row) => row !== item);
+      for (const [index, row] of rest.entries())
+        if (row.pin_position !== index + 1)
+          await tx.conversation_folder_items.updateMany({
+            where: {
+              folder_id: folder.id,
+              conversation_id: row.conversation.id,
+            },
+            data: { pin_position: index + 1 },
+          });
+    });
+
+    this.notifyFoldersUpdated(currentUserId);
+    return new FolderMessageResponseDto(
+      'Conversation unpinned!||បានដោះខ្ទាស់ការសន្ទនារួចរាល់!',
+    );
+  }
+
   // Remove one conversation (and its pin) from a folder.
   async removeConversation(
     currentUserId: string,

@@ -197,22 +197,24 @@ sequences (e.g. 👨‍👩‍👧 counts as 1). Don't check the limit with Java
 | CF-051 | Request the first page | Correct first page and next cursor | P0 | Not run |
 | CF-052 | Request the next cursor | No conversation repeated across pages | P0 | Not run |
 | CF-053 | Invalid cursor (non-numeric) | 400 (validation error) | P1 | Not run |
-| CF-054 | Order of a folder's list (Phase 1) | Same as `listConversations`: `is_pinned` first, then newest conversation first (`conversation_id desc`). A new message does **not** move a conversation up | P0 | Not run |
+| CF-054 | Order of a folder's list | Page 1: folder pins (pin order), then unread conversations, then the rest newest first (`conversation_id desc`); the cursor pages through the rest only. A new message does **not** move a read conversation up | P0 | Not run |
 | CF-055 | Delete a conversation between pages (DB row, see §4) | Deleted conversation not returned | P1 | Not run |
 | CF-056 | Remove a conversation from the folder, then list | Conversation absent from the result | P0 | Not run |
 
 ### 5.7 Pinned conversations — Phase 2
 
+Per-folder pins: `POST /v1/folders/:folder_hash/conversations/:conversation_hash/pin` and `/unpin`.
+
 | ID | Test scenario | Expected result | Priority | Result |
 | --- | --- | --- | --- | --- |
-| CF-057 | Pin a conversation that's in the folder | Returned first on the first page (no `cursor`), in `pin_position` order | P0 | Not run |
-| CF-058 | Pin five conversations | 200 | P1 | Not run |
-| CF-059 | Pin a sixth conversation | 400 FOLDER_PIN_INVALID | P1 | Not run |
-| CF-060 | Pin a conversation that isn't in the folder | 400 FOLDER_PIN_INVALID | P0 | Not run |
-| CF-061 | Reorder pinned conversations | Pinned order persisted | P1 | Not run |
-| CF-062 | Unpin a conversation | Removed from the pinned list | P1 | Not run |
+| CF-057 | Pin a conversation that's in the folder | 201 message; returned first on the first page (no `cursor`), `is_pinned: true`, listed in `pinned_conversations` | P0 | Not run |
+| CF-058 | Pin five conversations | 201 each; the newest pin is on top | P1 | Not run |
+| CF-059 | Pin a sixth conversation | 400 FOLDER_PIN_INVALID; pins unchanged | P1 | Not run |
+| CF-060 | Pin a conversation that isn't in the folder | 404 CONVERSATION_NOT_FOUND | P0 | Not run |
+| CF-061 | Pin an already pinned conversation / unpin a not pinned one | 201, nothing changes | P1 | Not run |
+| CF-062 | Unpin a pinned conversation in the middle | Removed from `pinned_conversations`; the others keep their order | P1 | Not run |
 | CF-063 | Pin in folder A | Folder B's pins unchanged | P0 | Not run |
-| CF-064 | Compare folder pins with "All chats" pins | The two pin orders stay independent | P0 | Not run |
+| CF-064 | Compare folder pins with "All chats" pins | `GET /v1/conversations` is unchanged by folder pins; an "All chats" pin doesn't move a conversation up in a folder | P0 | Not run |
 | CF-115 | Pin the conversation with the highest id, then page through the folder | Pinned conversation appears on page 1 only, never on a later page | P0 | Not run |
 | CF-121 | Remove a pinned conversation from the folder | Its pin is removed too | P1 | Not run |
 
@@ -302,7 +304,7 @@ message for each is in spec §5.4. Check status + message.
 | FOLDER_CONVERSATIONS_LIMIT | 400 | More than 100 conversations |
 | FOLDER_LIMIT | 400 | Creating folder number 11 |
 | FOLDER_ORDER_INVALID | 400 | Invalid reorder list |
-| FOLDER_PIN_INVALID | 400 | Invalid pin request |
+| FOLDER_PIN_INVALID | 400 | Pinning a 6th conversation in a folder |
 | DEFAULT_FOLDER_READONLY | 400 | Write targets "All chats" |
 | UNAUTHORIZED | 401 | Missing, invalid or expired JWT |
 | FOLDER_NOT_FOUND | 404 | Folder missing, soft-deleted, or another user's |
@@ -480,7 +482,7 @@ update the affected expected results:
    that checks an error message).
 
 Already settled: limits are 10 folders and 100 conversations (from the
-`settings` table), 5 pins; there is no rate limit; duplicate folder names are allowed (CF-008);
+`settings` table) and 5 pins per folder; there is no rate limit; duplicate folder names are allowed (CF-008);
 folders are hand-picked only (no automatic rules, excluded
 conversations or suggested folders), and contacts, bots and channels aren't
 supported.

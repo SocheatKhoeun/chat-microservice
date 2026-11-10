@@ -1,8 +1,30 @@
 # Changelog
-claude --resume e6346276-0411-414e-ae12-42409597e1f4
+
 ## [Unreleased]
 
 ### Added
+- `src/modules/folders/` (`FoldersModule`) — custom conversation folders, like Telegram's
+  (`docs/CONVERSATION_FOLDERS.md`; mobile reference in `docs/MOBILE_INTEGRATION.md` §3.7):
+  - `GET /api/v1/folders` — your folders by position, each with `unread_count` (conversations
+    with unread messages), plus `all_chats_unread_count` for the "All chats" tab.
+  - `GET /api/v1/folders/:folder_hash` — the folder's conversations in the same response, order
+    and cursor paging as `GET /api/v1/conversations`; archived conversations included.
+  - `POST /api/v1/folders`, `PATCH /api/v1/folders/:folder_hash`, `DELETE /api/v1/folders/:folder_hash`
+    (soft delete, `status = 0`, positions re-packed 1..n), `PATCH /api/v1/folders/order`.
+  - `POST /api/v1/folders/:folder_hash/conversations` and
+    `DELETE /api/v1/folders/:folder_hash/conversations/:conversation_hash`.
+  - `POST /api/v1/folders/:folder_hash/conversations/:conversation_hash/pin` and `/unpin` —
+    per-folder pins (`conversation_folder_items.pin_position`, new pin on top, max 5), separate
+    from "All chats" pins; the folder's pins come first on page 1 of `GET /api/v1/folders/:folder_hash`.
+  - `folders:updated` socket event to the user's room after every folder write.
+  - Tables `conversation_folders` and `conversation_folder_items` (Prisma schema, Drizzle schema,
+    Drizzle migration `0006_add_conversation_folders`).
+  - Limits from the `settings` table via `SettingService.getFolderLimits()`:
+    `folder_max_per_user` (default 10) and `folder_max_conversations` (default 100).
+- `GET /api/v1/conversations/unread` — same response and paging as `GET /api/v1/conversations`,
+  only conversations with unread messages.
+- `POST /api/v1/conversations/:conversation_hash/pin` and `/unpin` — pin or unpin a conversation
+  in "All chats"; return a message and emit `conversation:settings_updated` when something changes.
 - `src/common/middleware/request-log.middleware.ts` (`RequestLogMiddleware`) — prints one console line
   per HTTP request (method, path, status, duration, user, client, ip) under the `RequestLog`
   context; nothing is stored in the database. Query strings, bodies and auth headers are left out.
@@ -342,6 +364,12 @@ claude --resume e6346276-0411-414e-ae12-42409597e1f4
   alone), owner-vs-participant `call:end` handling, and the mesh offer topology for group calls.
 
 ### Changed
+- `GET /api/v1/conversations` and `GET /api/v1/folders/:folder_hash` order page 1 as pinned, then
+  unread, then the newest of the rest; `cursor` pages through the rest only, so pinned and unread
+  conversations no longer repeat on later pages. Response fields are unchanged; page 1 can hold
+  more than `take` items.
+- Global `ValidationPipe` now uses `whitelist: true`: unknown body/query fields are stripped on
+  every endpoint.
 - **`users.id` is now the external id itself** (`String @id @db.VarChar(255)`) — the separate
   `external_id` column is gone. Anonymous logins (no `external_id` given) now get `id` set to a
   `generateHash()` value instead of relying on autoincrement. Ripple effects:

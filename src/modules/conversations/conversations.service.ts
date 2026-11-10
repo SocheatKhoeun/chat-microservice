@@ -128,34 +128,58 @@ export class ConversationsService {
     return response;
   }
 
+  // Page 1 (no cursor): pinned, then unread, then the newest of the rest.
+  // The cursor pages through the rest only, so nothing repeats.
   async listConversations(
     currentUserId: string,
     query: ListConversationsQueryDto,
   ): Promise<ConversationListResponseDto> {
     const limit = query.take ?? 30;
     const archived = query.archived ?? false;
+    const newestFirst = [{ conversation_id: 'desc' as const }];
+    // A message from someone else that you haven't read
+    const unreadMessage = {
+      sender_id: { not: currentUserId },
+      reads: { none: { user_id: currentUserId } },
+    };
 
-    const items = await this.buildConversationListItems(
-      currentUserId,
-      {
-        is_archived: archived,
-        ...(query.cursor ? { conversation_id: { lt: query.cursor } } : {}),
-      },
-      [{ is_pinned: 'desc' }, { conversation_id: 'desc' }],
-      limit,
-    );
-
-    const next_cursor =
-      items.length === limit ? items[items.length - 1].id : null;
-
-    const total_unread_conversations = await this.countUnreadConversations(
-      currentUserId,
-      { is_archived: false },
-    );
+    const [pinned, unread, rest, total_unread_conversations] =
+      await Promise.all([
+        query.cursor
+          ? ([] as ConversationListItemDto[])
+          : this.buildConversationListItems(
+              currentUserId,
+              { is_archived: archived, is_pinned: true },
+              newestFirst,
+            ),
+        query.cursor
+          ? ([] as ConversationListItemDto[])
+          : this.buildConversationListItems(
+              currentUserId,
+              {
+                is_archived: archived,
+                is_pinned: false,
+                conversation: { messages: { some: unreadMessage } },
+              },
+              newestFirst,
+            ),
+        this.buildConversationListItems(
+          currentUserId,
+          {
+            is_archived: archived,
+            is_pinned: false,
+            conversation: { messages: { none: unreadMessage } },
+            ...(query.cursor ? { conversation_id: { lt: query.cursor } } : {}),
+          },
+          newestFirst,
+          limit,
+        ),
+        this.countUnreadConversations(currentUserId, { is_archived: false }),
+      ]);
 
     return new ConversationListResponseDto({
-      data: items,
-      next_cursor,
+      data: [...pinned, ...unread, ...rest],
+      next_cursor: rest.length === limit ? rest[rest.length - 1].id : null,
       total_unread_conversations,
     });
   }
@@ -202,6 +226,9 @@ export class ConversationsService {
     });
   }
 
+  // A folder's conversations in the chat-list shape, no archive filter.
+  // Page 1 (no cursor): `pinned` in the given order, then unread, then the
+  // newest of the rest. The cursor pages through the rest only.
   async listConversationsWithPins(
     currentUserId: string,
     ids: { pinned: number[]; unpinned: number[] },
@@ -210,39 +237,54 @@ export class ConversationsService {
     const limit = query.take ?? 30;
     const newestFirst = [{ conversation_id: 'desc' as const }];
 
-    const [pinned, unpinned, total_unread_conversations] = await Promise.all([
-      query.cursor || ids.pinned.length === 0
-        ? ([] as ConversationListItemDto[])
-        : this.buildConversationListItems(
-            currentUserId,
-            { conversation_id: { in: ids.pinned } },
-            newestFirst,
-          ),
-      this.buildConversationListItems(
-        currentUserId,
-        {
-          conversation_id: {
-            in: ids.unpinned,
-            ...(query.cursor ? { lt: query.cursor } : {}),
-          },
-        },
-        newestFirst,
-        limit,
-      ),
-      this.countUnreadConversations(currentUserId, {
-        conversation_id: { in: [...ids.pinned, ...ids.unpinned] },
-      }),
-    ]);
+    const unreadCounts = await this.unreadCountsByConversation(
+      currentUserId,
+      ids.unpinned,
+    );
+    const unreadIds = ids.unpinned.filter((id) => unreadCounts.has(id));
+    const restIds = ids.unpinned.filter((id) => !unreadCounts.has(id));
 
+    const [pinned, unread, rest, total_unread_conversations] =
+      await Promise.all([
+        query.cursor || ids.pinned.length === 0
+          ? ([] as ConversationListItemDto[])
+          : this.buildConversationListItems(
+              currentUserId,
+              { conversation_id: { in: ids.pinned } },
+              newestFirst,
+            ),
+        query.cursor || unreadIds.length === 0
+          ? ([] as ConversationListItemDto[])
+          : this.buildConversationListItems(
+              currentUserId,
+              { conversation_id: { in: unreadIds } },
+              newestFirst,
+            ),
+        this.buildConversationListItems(
+          currentUserId,
+          {
+            conversation_id: {
+              in: restIds,
+              ...(query.cursor ? { lt: query.cursor } : {}),
+            },
+          },
+          newestFirst,
+          limit,
+        ),
+        this.countUnreadConversations(currentUserId, {
+          conversation_id: { in: [...ids.pinned, ...ids.unpinned] },
+        }),
+      ]);
+
+    // Folder pins, not "All chats" pins, decide is_pinned here
     const pinOrder = new Map(ids.pinned.map((id, index) => [id, index]));
     pinned.sort((a, b) => pinOrder.get(a.id)! - pinOrder.get(b.id)!);
     pinned.forEach((item) => (item.is_pinned = true));
-    unpinned.forEach((item) => (item.is_pinned = false));
+    [...unread, ...rest].forEach((item) => (item.is_pinned = false));
 
     return new ConversationListResponseDto({
-      data: [...pinned, ...unpinned],
-      next_cursor:
-        unpinned.length === limit ? unpinned[unpinned.length - 1].id : null,
+      data: [...pinned, ...unread, ...rest],
+      next_cursor: rest.length === limit ? rest[rest.length - 1].id : null,
       total_unread_conversations,
     });
   }

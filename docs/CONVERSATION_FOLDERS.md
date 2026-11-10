@@ -28,7 +28,7 @@ code it builds on is cited inline (`ConversationsService.listConversations`,
 | F9 | Two devices changing folders at once | Last write wins | Last write wins (no version check) | 1 |
 | F10 | List conversations in a folder | Yes | `GET /:folder_hash/conversations` | 1 |
 | F11 | Folder limits | 10 free / more with Premium | 10 per user | 1 |
-| F12 | Pinned conversations per folder, own order | Yes | `conversation_folder_items.pin_position` | 2 |
+| F12 | Pinned conversations per folder, own order | Yes | `conversation_folder_items.pin_position`; `POST /:folder_hash/conversations/:conversation_hash/pin` and `/unpin` | 2 |
 | F13 | Unread badge per folder | Yes | `unread_count` per folder | 2 |
 | F14 | Mark whole folder as read | Yes | `POST /:folder_hash/read` | 2 |
 | F15 | "Add to folder" from a conversation's menu | Yes | `GET/PUT /v1/conversations/:hash/folders` | 2 |
@@ -88,14 +88,17 @@ folders, "hide folder tabs" setting.
 
 **Order inside a folder**
 
-- Phase 1: the same order `listConversations` uses today — the global
-  `is_pinned` first, then newest conversation first (`conversation_id desc`).
+- Order (changed 2026-11-10, same rule as `GET /v1/conversations`): page 1 is
+  the folder's pins, then its unread conversations, then the newest `take` of
+  the rest (`conversation_id desc`); the cursor pages through the rest only.
   Not latest activity.
-- Phase 2: a folder's own pins replace `is_pinned` inside that folder. Up to
-  5 pins, each one of the folder's conversations. Pinned conversations come back only on the
-  first page (no `cursor`), in `pin_position` order, ahead of the rest; the
-  cursor (`conversation_id < cursor`) pages only through the unpinned conversations.
-  This stops a pinned conversation with a high id from reappearing on later pages.
+- Phase 2 (built 2026-11-10): each folder has its own pins
+  (`pin_position`), separate from "All chats" pins — pinning in a folder
+  never changes `GET /v1/conversations`, and the "All chats" `is_pinned` is
+  ignored inside folders. Up to 5 pins per folder; a new pin goes on top.
+  Pinned conversations come back only on the first page (no `cursor`), in pin
+  order, ahead of the rest; the cursor (`conversation_id < cursor`) pages only
+  through the unpinned conversations, so a pin never reappears on a later page.
 
 **Request validation**
 
@@ -140,11 +143,10 @@ it. The Drizzle schema in `db/schema/` still has to be written to match
 | Table | Purpose | Columns | Constraints | Phase |
 | --- | --- | --- | --- | --- |
 | `conversation_folders` | One row per custom folder | `hash VARCHAR(255) UNIQUE`, `user_id`, `name VARCHAR(64)`, `emoji VARCHAR(16)`, `position`, `status TINYINT DEFAULT 1` | index `(user_id, status, position)`; FK user → cascade | 1 |
-| `conversation_folder_items` | The conversations in a folder | `folder_id`, `conversation_id`, `pin_position` (phase 2) | unique `(folder_id, conversation_id)`; index `conversation_id`; both FKs cascade | 1 |
+| `conversation_folder_items` | The conversations in a folder | `folder_id`, `conversation_id`, `pin_position` (phase 2: 1 = top, null = not pinned) | unique `(folder_id, conversation_id)`; index `conversation_id`; both FKs cascade | 1 |
 
 All three changes go in one migration, including the phase 2 column
-`pin_position`. It stays null until phase 2 ships, and one migration avoids
-another schema change later.
+`pin_position`, so per-folder pins needed no second schema change.
 
 ```
 users 1 ──< conversation_folders 1 ──< conversation_folder_items >── 1 conversations
@@ -196,22 +198,22 @@ API. A folder's numeric `id` is never returned or accepted.
 | Method | Path | Body / query | Returns | Phase |
 | --- | --- | --- | --- | --- |
 | GET | `/v1/folders` | `skip` (default 0), `take` (1–100, default 20) | `{ total, folders[] }` — only your own active folders, by position | 1 |
-| GET | `/v1/folders/:folder_hash` | — | folder | 1 |
+| GET | `/v1/folders/:folder_hash` | `take`, `cursor` (same as conversation list) | `ConversationListResponseDto` — the folder's conversations, archived included; folder pins first on page 1 | 1 |
 | POST | `/v1/folders` | `{ name, emoji?, conversations[] }` | `201` folder | 1 |
 | PATCH | `/v1/folders/:folder_hash` | `{ name?, emoji?, conversations? }` — `conversations` replaces the whole list | folder | 1 |
 | DELETE | `/v1/folders/:folder_hash` | — (sets `status = 0` internally) | `{ message: 'Folder deleted!\|\|លុបថតរួចរាល់!' }` | 1 |
 | POST | `/v1/folders/:folder_hash/conversations` | `{ conversations[] }` — ones already in the folder are ignored | `201` folder | 1 |
 | DELETE | `/v1/folders/:folder_hash/conversations/:conversation_hash` | — | `{ message: 'Conversation removed from folder!\|\|បានដកការសន្ទនាចេញពីថតរួចរាល់!' }` | 1 |
+| POST | `/v1/folders/:folder_hash/conversations/:conversation_hash/pin` | — (goes on top; already pinned = no change) | `{ message: 'Conversation pinned!\|\|បានខ្ទាស់ការសន្ទនារួចរាល់!' }` | 2 |
+| POST | `/v1/folders/:folder_hash/conversations/:conversation_hash/unpin` | — (other pins keep their order; not pinned = no change) | `{ message: 'Conversation unpinned!\|\|បានដោះខ្ទាស់ការសន្ទនារួចរាល់!' }` | 2 |
 | PATCH | `/v1/folders/order` | `{ folder_hashes[] }` | `{ total, folders[] }` | 1 |
-| GET | `/v1/folders/:folder_hash/conversations` | `take`, `cursor` (same as conversation list) | `ConversationListResponseDto` | 1 |
 | POST | `/v1/folders/:folder_hash/read` | — | `{ marked: n }` | 2 |
 | GET | `/v1/conversations/:hash/folders` | — | `{ folder_hashes[] }` this conversation is in | 2 |
 | PUT | `/v1/conversations/:hash/folders` | `{ folder_hashes[] }` | `{ folder_hashes[] }` | 2 |
 
-`/v1/folders/all/conversations` delegates to
-`ConversationsService.listConversations` and returns the same result as
-`GET /v1/conversations` (archived conversations hidden), so clients can treat every
-tab the same way.
+There is no "All chats" route under `/v1/folders`: for that tab the client
+calls `GET /v1/conversations`, which returns the same response shape, so every
+tab can use one list screen.
 
 All paths are served under the app's global `api` prefix
 (e.g. `GET /api/v1/folders`).
@@ -247,8 +249,8 @@ To set `emoji` back to none, send `"emoji": null` in PATCH.
 ```
 
 `conversations` lists only conversations the user is still an active member of.
-`pinned_conversations` lists the folder's pinned conversations in pin order
-(up to 5, independent of "All chats" pins). `unread_count` is how many of the
+`pinned_conversations` lists the folder's own pins in pin order (up to 5),
+independent of "All chats" pins. `unread_count` is how many of the
 folder's conversations have unread messages, including archived and muted
 ones; it equals the folder list's `total_unread_conversations`.
 
@@ -277,12 +279,12 @@ the service already throws.
 
 | Label | Status | `message` | When |
 | --- | --- | --- | --- |
-| VALIDATION | 400 | class-validator's messages (array) | Checked on the DTOs: missing / wrong-type field, `name` empty after trim or longer than 12, `emoji` longer than 16, `conversations` empty or more than 100 in one request |
+| VALIDATION | 400 | class-validator's messages (array) | Checked on the DTOs: missing / wrong-type field, `name` empty after trim or longer than 12, `emoji` longer than 16, `conversations` empty |
 | FOLDER_EMPTY | 400 | `A folder must include at least one conversation!\|\|ថតត្រូវមានការសន្ទនាយ៉ាងហោចណាស់មួយ!` | Removing a folder's last conversation |
-| FOLDER_CONVERSATIONS_LIMIT | 400 | `A folder can have at most 100 conversations!\|\|ថតអាចមានការសន្ទនាបានច្រើនបំផុត ១០០!` | Adding conversations would take the folder past 100 |
-| FOLDER_LIMIT | 400 | `You can have at most 10 folders!\|\|អ្នកអាចមានថតបានច្រើនបំផុត ១០!` | Creating folder number 11 |
+| FOLDER_CONVERSATIONS_LIMIT | 400 | `A folder can have at most 100 conversations!\|\|ថតអាចមានការសន្ទនាបានច្រើនបំផុត ១០០!` | Create, PATCH or add would take the folder past `folder_max_conversations` (default 100) |
+| FOLDER_LIMIT | 400 | `You can have at most 10 folders!\|\|អ្នកអាចមានថតបានច្រើនបំផុត ១០!` | Creating a folder past `folder_max_per_user` (default 10) |
 | FOLDER_ORDER_INVALID | 400 | `Folder order must list each of your folders once!\|\|លំដាប់ថតត្រូវរាយថតរបស់អ្នកនីមួយៗតែម្តង!` | `folder_hashes` isn't exactly the user's folders, once each (includes another user's hash) |
-| FOLDER_PIN_INVALID | 400 | `You can pin up to 5 conversations that are in this folder!\|\|អ្នកអាចខ្ទាស់ការសន្ទនាដែលមានក្នុងថតនេះបានច្រើនបំផុត ៥!` | Pinned conversation not in the folder, or > 5 pins |
+| FOLDER_PIN_INVALID | 400 | `You can pin up to 5 conversations that are in this folder!\|\|អ្នកអាចខ្ទាស់ការសន្ទនាដែលមានក្នុងថតនេះបានច្រើនបំផុត ៥!` | Pinning a 6th conversation in a folder |
 | UNAUTHORIZED | 401 | *existing* `OauthJwtGuard` messages | Missing, invalid or expired JWT |
 | FOLDER_NOT_FOUND | 404 | `Folder not found!\|\|រកមិនឃើញថត!` | Missing, soft-deleted (`status = 0`), or another user's (404, not 403, so ids don't leak) |
 | CONVERSATION_NOT_FOUND | 404 | *existing* `Conversation not found!\|\|រកមិនឃើញការសន្ទនា!` (`assertMembership`) | Hash the user isn't an active member of |
@@ -300,9 +302,10 @@ Emit after the transaction commits, never inside it, wrapped in
 
 ## 6. Tasks, step by step
 
-Status on 2026-11-07: tasks 2–6 done, plus folder detail and
-add/remove-conversation endpoints (§5.1), all checked end to end over HTTP
-against the local database (28 checks).
+Status on 2026-11-10: tasks 2–4, 6–9, 11 and 13 done; 5 and 10 dropped;
+12 done (per-folder pins); 1, 14 and 15 open.
+The mobile-facing reference is the Folders section of
+`docs/MOBILE_INTEGRATION.md`.
 
 - Task 2: Prisma and Drizzle schemas, Drizzle migration
   `0006_add_conversation_folders`, Prisma client regenerated, tables applied
@@ -313,7 +316,7 @@ against the local database (28 checks).
   was dropped.
 - Decided in task 1: duplicate folder names are allowed. The folder and
   per-folder conversation limits are read from the `settings` table (see §7).
-- Next: task 7 (reorder), then task 8 (conversations in a folder).
+- Next: task 14 (mark folder as read), then 15.
 
 Build in order; each task can merge alone once its "done when" passes.
 Task 5 is a spike that should run right after task 1: every write depends
@@ -361,7 +364,7 @@ on it, and it's the first interactive transaction in this codebase.
 - [x] **7. Reorder.** `PATCH /v1/folders/order`.
   - Done when: order persists; missing / extra / foreign hash → 400
     FOLDER_ORDER_INVALID.
-- [ ] **8. Folder conversations.** Extract the query part of
+- [x] **8. Folder conversations.** Built as `GET /v1/folders/:folder_hash`. Extract the query part of
   `ConversationsService.listConversations` into a helper that takes an extra
   `where` and an `archived` option, keeping its order
   (`is_pinned desc, conversation_id desc`) and cursor
@@ -371,22 +374,24 @@ on it, and it's the first interactive transaction in this codebase.
   calls `listConversations` unchanged.
   - Done when: a folder returns exactly its active conversations, including archived
     and muted ones, across at least two pages.
-- [ ] **9. Device sync.** Emit `folders:updated` after each write via
+- [x] **9. Device sync.** Emit `folders:updated` after each write via
   `notifyUser`, inside `safeBroadcast`.
   - Done when: a second socket for the same user receives the event; other users don't.
 - [x] ~~**10. Rate limit.**~~ Dropped on 2026-11-10: not needed. Folder
   routes have no rate limit, as with the rest of the service.
-- [ ] **11. Docs.** Swagger decorators on all routes, CHANGELOG entry, add the
+- [x] **11. Docs.** Swagger decorators on all routes, CHANGELOG entry, add the
   endpoints to `MOBILE_INTEGRATION.md`.
 
 ### Phase 2 — Telegram parity
 
-- [ ] **12. Pinned conversations per folder.** No endpoint sets `pin_position` (the folder pin/unpin endpoints were removed 2026-11-10); responses and folder ordering still read it.
-  Change task 8's helper for folders: with no `cursor`, return the folder's
-  pinned conversations first in `pin_position` order, then the first page of unpinned
-  conversations; with a `cursor`, page only through unpinned conversations
-  (`conversation_id < cursor`). Folders stop using the global `is_pinned`.
-  Removing a conversation from the folder also removes its pin.
+- [x] **12. Pinned conversations per folder.** Built 2026-11-10:
+  `POST /v1/folders/:folder_hash/conversations/:conversation_hash/pin` and
+  `/unpin` set `pin_position` (new pin on top, max 5, message response,
+  `folders:updated`). With no `cursor`, a folder returns its pinned
+  conversations first in pin order, then the first page of unpinned ones;
+  with a `cursor`, it pages only through unpinned conversations. Folders
+  ignore the "All chats" `is_pinned`, and folder pins never change
+  `GET /v1/conversations`. Removing a conversation from the folder removes its pin.
   - Done when: folder pins don't change "All chats" pins and vice versa, and
     a pinned conversation never appears on a second page.
 - [x] **13. Unread badges.** Make `ConversationsService.unreadCountsByConversation`

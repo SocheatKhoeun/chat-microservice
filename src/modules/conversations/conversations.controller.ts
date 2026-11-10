@@ -56,10 +56,7 @@ export class ConversationsController {
   }
 
   @Get('unread')
-  @ApiOperation({
-    summary:
-      'List only conversations with unread messages. Same response and paging as the conversation list.',
-  })
+  @ApiOperation({ summary: 'List conversations with unread messages.' })
   @ApiOkResponse({ type: ConversationListResponseDto })
   listUnreadConversations(
     @Req() req: any,
@@ -135,12 +132,9 @@ export class ConversationsController {
     );
   }
 
-  @Patch(':conversation_hash/pin')
-  @ApiOperation({
-    summary:
-      'Pin this conversation to the top of your conversation list. Already pinned: no change.',
-  })
-  @ApiOkResponse({ type: ConversationMessageResponseDto })
+  @Post(':conversation_hash/pin')
+  @ApiOperation({ summary: 'Pin a conversation.' })
+  @ApiCreatedResponse({ type: ConversationMessageResponseDto })
   pinConversation(
     @Req() req: any,
     @Param('conversation_hash') conversationHash: string,
@@ -151,11 +145,9 @@ export class ConversationsController {
     );
   }
 
-  @Patch(':conversation_hash/unpin')
-  @ApiOperation({
-    summary: 'Unpin this conversation. Not pinned: no change.',
-  })
-  @ApiOkResponse({ type: ConversationMessageResponseDto })
+  @Post(':conversation_hash/unpin')
+  @ApiOperation({ summary: 'Unpin a conversation.' })
+  @ApiCreatedResponse({ type: ConversationMessageResponseDto })
   unpinConversation(
     @Req() req: any,
     @Param('conversation_hash') conversationHash: string,
