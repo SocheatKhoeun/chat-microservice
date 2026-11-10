@@ -31,7 +31,7 @@ code it builds on is cited inline (`ConversationsService.listConversations`,
 | F12 | Pinned conversations per folder, own order | Yes | `conversation_folder_items.pin_position`; `POST /:folder_hash/conversations/:conversation_hash/pin` and `/unpin` | 2 |
 | F13 | Unread badge per folder | Yes | `unread_count` per folder | 2 |
 | F14 | Mark whole folder as read | Yes | `POST /:folder_hash/read` | 2 |
-| F15 | "Add to folder" from a conversation's menu | Yes | `GET/PUT /v1/conversations/:hash/folders` | 2 |
+| F15 | "Add to folder" from a conversation's menu | Yes | Dropped: the app uses `GET /v1/folders` and the add/remove endpoints | 2 |
 
 Client-only, no server work: folder tabs vs. side bar layout, swipe between
 folders, "hide folder tabs" setting.
@@ -207,9 +207,7 @@ API. A folder's numeric `id` is never returned or accepted.
 | POST | `/v1/folders/:folder_hash/conversations/:conversation_hash/pin` | — (goes on top; already pinned = no change) | `{ message: 'Conversation pinned!\|\|បានខ្ទាស់ការសន្ទនារួចរាល់!' }` | 2 |
 | POST | `/v1/folders/:folder_hash/conversations/:conversation_hash/unpin` | — (other pins keep their order; not pinned = no change) | `{ message: 'Conversation unpinned!\|\|បានដោះខ្ទាស់ការសន្ទនារួចរាល់!' }` | 2 |
 | PATCH | `/v1/folders/order` | `{ folder_hashes[] }` | `{ total, folders[] }` | 1 |
-| POST | `/v1/folders/:folder_hash/read` | — | `{ marked: n }` | 2 |
-| GET | `/v1/conversations/:hash/folders` | — | `{ folder_hashes[] }` this conversation is in | 2 |
-| PUT | `/v1/conversations/:hash/folders` | `{ folder_hashes[] }` | `{ folder_hashes[] }` | 2 |
+| POST | `/v1/folders/:folder_hash/read` | — | `201 { marked: n }` | 2 |
 
 There is no "All chats" route under `/v1/folders`: for that tab the client
 calls `GET /v1/conversations`, which returns the same response shape, so every
@@ -303,7 +301,7 @@ Emit after the transaction commits, never inside it, wrapped in
 ## 6. Tasks, step by step
 
 Status on 2026-11-10: tasks 2–4, 6–9, 11 and 13 done; 5 and 10 dropped;
-12 done (per-folder pins); 1, 14 and 15 open.
+12 (per-folder pins) and 14 done; 15 dropped; only 1 (Khmer review) open.
 The mobile-facing reference is the Folders section of
 `docs/MOBILE_INTEGRATION.md`.
 
@@ -316,7 +314,7 @@ The mobile-facing reference is the Folders section of
   was dropped.
 - Decided in task 1: duplicate folder names are allowed. The folder and
   per-folder conversation limits are read from the `settings` table (see §7).
-- Next: task 14 (mark folder as read), then 15.
+- Next: native-speaker review of the Khmer messages (task 1).
 
 Build in order; each task can merge alone once its "done when" passes.
 Task 5 is a spike that should run right after task 1: every write depends
@@ -400,17 +398,17 @@ on it, and it's the first interactive transaction in this codebase.
   folder). "All chats" badge = sum over non-archived conversations.
   - Done when: badge equals `total_unread_conversations` of that folder's list
     (it counts conversations with unread messages, not messages).
-- [ ] **14. Mark folder as read.** `POST /:folder_hash/read` resolves the folder's conversations
+- [x] **14. Mark folder as read.** `POST /:folder_hash/read` resolves the folder's conversations
   and calls the existing `MessagesService.markConversationRead(userId, hash)`
   for each one that has unread messages. That already writes `message_reads`
   and `message_deliveries` and broadcasts `message:read`. Return
   `{ marked: <sum of read_count> }`.
   - Done when: folder badge goes to 0 and senders get read receipts.
-- [ ] **15. Add to folder from a conversation.** `GET/PUT /v1/conversations/:hash/folders`
-  adds or removes the conversation's row in each of the user's folders, in
-  one transaction.
-  - Done when: removing a conversation from a folder where it's the only conversation returns
-    FOLDER_EMPTY, and adding a 101st conversation returns FOLDER_CONVERSATIONS_LIMIT.
+- [x] ~~**15. Add to folder from a conversation.**~~ Built, then removed on
+  2026-11-10: not needed. The app can see a conversation's folders in
+  `GET /v1/folders` (each folder's `conversations`) and change them with
+  `POST /v1/folders/:folder_hash/conversations` and
+  `DELETE /v1/folders/:folder_hash/conversations/:conversation_hash`.
 
 ---
 

@@ -232,15 +232,9 @@ Per-folder pins: `POST /v1/folders/:folder_hash/conversations/:conversation_hash
 
 ### 5.9 Add to folder from a conversation — Phase 2
 
-| ID | Test scenario | Expected result | Priority | Result |
-| --- | --- | --- | --- | --- |
-| CF-099 | `GET /v1/conversations/:hash/folders` | Returns ids of the folders the conversation is in | P0 | Not run |
-| CF-100 | PUT adding the conversation to two folders | Conversation is in both; `version` + 1 once | P0 | Not run |
-| CF-101 | PUT removing the conversation from a folder | No longer in that folder | P0 | Not run |
-| CF-102 | Remove the conversation from a folder where it's the only conversation | 400 FOLDER_EMPTY; nothing changed | P0 | Not run |
-| CF-103 | Hash the user isn't an active member of | 404 CONVERSATION_NOT_FOUND | P0 | Not run |
-| CF-104 | PUT with another user's folder hash | 404 FOLDER_NOT_FOUND; nothing changed | P0 | Not run |
-| CF-122 | Add the conversation to a folder that already has 100 conversations | 400 FOLDER_CONVERSATIONS_LIMIT; nothing changed | P1 | Not run |
+Dropped on 2026-11-10 (not needed): there is no endpoint for a conversation's
+folders. The app uses `GET /v1/folders` and the per-folder add/remove
+endpoints, covered above. CF-099 – CF-104 no longer apply.
 
 ### 5.10 Multi-device synchronization
 
@@ -280,8 +274,6 @@ scoping, DTO validation, persistence and socket events.
 | PATCH | `/v1/folders/order` | Exact folder hash set; `all` rejected | 1 |
 | GET | `/v1/folders/:folder_hash/conversations` | Ownership and cursor pagination; `all` works | 1 |
 | POST | `/v1/folders/:folder_hash/read` | Marks unread messages read | 2 |
-| GET | `/v1/conversations/:hash/folders` | Returns the folder ids the conversation is in | 2 |
-| PUT | `/v1/conversations/:hash/folders` | Updates the conversation's folders; FOLDER_EMPTY and FOLDER_CONVERSATIONS_LIMIT rules | 2 |
 
 For each endpoint check:
 

@@ -568,6 +568,7 @@ normal `GET /v1/conversations` list; show it as the first tab yourself.
 | `DELETE` | `/v1/folders/:folder_hash` | Delete a folder (its conversations are untouched). |
 | `POST` | `/v1/folders/:folder_hash/conversations` | Add conversations. |
 | `DELETE` | `/v1/folders/:folder_hash/conversations/:conversation_hash` | Remove one conversation. |
+| `POST` | `/v1/folders/:folder_hash/read` | Mark every conversation in the folder as read. |
 | `POST` | `/v1/folders/:folder_hash/conversations/:conversation_hash/pin` | Pin a conversation in this folder only. |
 | `POST` | `/v1/folders/:folder_hash/conversations/:conversation_hash/unpin` | Unpin it in this folder. |
 
@@ -687,6 +688,16 @@ folders are not affected. No body.
 - Already pinned (or not pinned, for unpin): same `201`, nothing changes.
 - The conversation must be in the folder, else `404`.
 - Your other devices get `folders:updated`.
+
+#### `POST /v1/folders/:folder_hash/read`
+
+Marks every unread conversation in the folder as read (archived ones
+included). Each conversation goes through the normal read flow, so senders
+get `message:read` read receipts. No body. **Response** `201`:
+```json
+{ "marked": 7 }
+```
+`marked` is the number of messages marked read (`0` if nothing was unread).
 
 #### Folder errors
 

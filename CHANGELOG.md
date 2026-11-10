@@ -16,6 +16,8 @@
   - `POST /api/v1/folders/:folder_hash/conversations/:conversation_hash/pin` and `/unpin` —
     per-folder pins (`conversation_folder_items.pin_position`, new pin on top, max 5), separate
     from "All chats" pins; the folder's pins come first on page 1 of `GET /api/v1/folders/:folder_hash`.
+  - `POST /api/v1/folders/:folder_hash/read` — marks every unread conversation in the folder read
+    (via `MessagesService.markConversationRead`, so `message:read` is broadcast); returns `{ marked }`.
   - `folders:updated` socket event to the user's room after every folder write.
   - Tables `conversation_folders` and `conversation_folder_items` (Prisma schema, Drizzle schema,
     Drizzle migration `0006_add_conversation_folders`).

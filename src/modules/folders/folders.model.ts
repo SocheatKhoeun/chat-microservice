@@ -247,3 +247,15 @@ export class ReorderFoldersDto {
   @IsNotEmpty({ each: true })
   folder_hashes!: string[];
 }
+
+export class MarkFolderReadResponseDto {
+  @ApiProperty({
+    description: 'How many unread messages were marked read.',
+    example: 7,
+  })
+  marked: number;
+
+  constructor(marked: number) {
+    this.marked = marked;
+  }
+}

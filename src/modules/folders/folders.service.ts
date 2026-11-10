@@ -10,6 +10,7 @@ import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
 import { ConversationListResponseDto } from '../conversations/conversations.model';
 import { ConversationsService } from '../conversations/conversations.service';
+import { MessagesService } from '../messages/messages.service';
 import {
   AddConversationsToFolderDto,
   CreateFolderDto,
@@ -18,6 +19,7 @@ import {
   FolderListResponseDto,
   FolderMessageResponseDto,
   ListFoldersQueryDto,
+  MarkFolderReadResponseDto,
   ReorderFoldersDto,
   UpdateFolderDto,
   pinnedItems,
@@ -30,6 +32,7 @@ export class FoldersService {
     private readonly chatEventsService: ChatEventsService,
     private readonly conversationsService: ConversationsService,
     private readonly settingService: SettingService,
+    private readonly messagesService: MessagesService,
   ) {}
 
   // List your folders by position
@@ -495,6 +498,35 @@ export class FoldersService {
     return new FolderMessageResponseDto(
       'Conversation removed from folder!||បានដកការសន្ទនាចេញពីថតរួចរាល់!',
     );
+  }
+
+  // Mark every unread conversation in a folder as read. Each one goes through
+  // markConversationRead, so senders get message:read as usual.
+  async markFolderRead(
+    currentUserId: string,
+    folderHash: string,
+  ): Promise<MarkFolderReadResponseDto> {
+    const folder = await this.findActiveFolder(
+      this.prismaService,
+      currentUserId,
+      folderHash,
+    );
+    const unread = await this.conversationsService.unreadCountsByConversation(
+      currentUserId,
+      folder.items.map((item) => item.conversation.id),
+    );
+
+    let marked = 0;
+    for (const item of folder.items) {
+      if (!unread.has(item.conversation.id)) continue;
+      const result = await this.messagesService.markConversationRead(
+        currentUserId,
+        item.conversation.hash,
+      );
+      marked += result.read_count;
+    }
+
+    return new MarkFolderReadResponseDto(marked);
   }
 
   // { hash -> id } for conversations the user is an active member of, else 404

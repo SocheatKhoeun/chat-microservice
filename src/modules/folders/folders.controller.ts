@@ -27,6 +27,7 @@ import {
   CreateFolderDto,
   FolderMessageResponseDto,
   ListFoldersQueryDto,
+  MarkFolderReadResponseDto,
   ReorderFoldersDto,
   UpdateFolderDto,
 } from './folders.model';
@@ -99,6 +100,13 @@ export class FoldersController {
     @Body() dto: AddConversationsToFolderDto,
   ) {
     return this.foldersService.addConversations(req.user.id, folderHash, dto);
+  }
+
+  @Post(':folder_hash/read')
+  @ApiOperation({ summary: 'Mark all conversations in a folder as read.' })
+  @ApiCreatedResponse({ type: MarkFolderReadResponseDto })
+  markFolderRead(@Req() req: any, @Param('folder_hash') folderHash: string) {
+    return this.foldersService.markFolderRead(req.user.id, folderHash);
   }
 
   @Post(':folder_hash/conversations/:conversation_hash/pin')
