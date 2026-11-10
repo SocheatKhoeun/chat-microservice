@@ -43,6 +43,13 @@
       "when": 1793387601729,
       "tag": "0005_drop_message_content",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1794067637918,
+      "tag": "0006_add_conversation_folders",
+      "breakpoints": true
     }
   ]
 }

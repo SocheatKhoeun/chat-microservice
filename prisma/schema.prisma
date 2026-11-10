@@ -71,6 +71,8 @@ model users {
   blocking   blocked_users[] @relation("BlockerRelation")
   blocked_by blocked_users[] @relation("BlockedRelation")
 
+  conversation_folders conversation_folders[]
+
   @@map("users")
 }
 
@@ -87,10 +89,11 @@ model conversations {
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
 
-  creator  users?                 @relation(fields: [created_by], references: [id])
-  members  conversation_members[]
-  messages messages[]
-  calls    calls[]
+  creator      users?                      @relation(fields: [created_by], references: [id])
+  members      conversation_members[]
+  messages     messages[]
+  calls        calls[]
+  folder_items conversation_folder_items[]
 
   @@map("conversations")
 }
@@ -126,8 +129,8 @@ model messages {
   conversation_id    Int
   sender_id          String        @db.VarChar(255)
   type               message_type?
-  message_conent     String?       @db.Text            // Message after generate encrypted content
-  message_key        String?       @db.VarChar(255)    // Message key for decrypt message content
+  message_conent     String?       @db.Text // Message after generate encrypted content
+  message_key        String?       @db.VarChar(255) // Message key for decrypt message content
   replied_message_id Int?
   edited_at          DateTime?
   deleted_at         DateTime?
@@ -232,6 +235,42 @@ model blocked_users {
   // A user can only block another user once — re-blocking is a no-op (upsert).
   @@unique([blocker_id, blocked_id])
   @@map("blocked_users")
+}
+
+model conversation_folders {
+  id       Int     @id @default(autoincrement())
+  hash     String  @unique @db.VarChar(255)
+  user_id  String  @db.VarChar(255)
+  name     String  @db.VarChar(64)
+  emoji    String? @db.VarChar(16)
+  position Int
+  status   Int     @default(1) @db.TinyInt
+
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  user  users                       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  items conversation_folder_items[]
+
+  @@index([user_id, status, position])
+  @@map("conversation_folders")
+}
+
+model conversation_folder_items {
+  id              Int  @id @default(autoincrement())
+  folder_id       Int
+  conversation_id Int
+  pin_position    Int?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  folder       conversation_folders @relation(fields: [folder_id], references: [id], onDelete: Cascade)
+  conversation conversations        @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+
+  @@unique([folder_id, conversation_id])
+  @@index([conversation_id])
+  @@map("conversation_folder_items")
 }
 
 model calls {

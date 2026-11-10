@@ -23,6 +23,7 @@ import { OauthJwtGuard } from '../../common/guards/oauth-jwt/oauth-jwt.guard';
 import {
   AddGroupMembersDto,
   ConversationListResponseDto,
+  ConversationMessageResponseDto,
   ConversationResponseDto,
   ConversationSettingsDto,
   CreateGroupConversationDto,
@@ -115,6 +116,37 @@ export class ConversationsController {
       req.user.id,
       conversationHash,
       dto,
+    );
+  }
+
+  @Patch(':conversation_hash/pin')
+  @ApiOperation({
+    summary:
+      'Pin this conversation to the top of your conversation list. Already pinned: no change.',
+  })
+  @ApiOkResponse({ type: ConversationMessageResponseDto })
+  pinConversation(
+    @Req() req: any,
+    @Param('conversation_hash') conversationHash: string,
+  ) {
+    return this.conversationsService.pinConversation(
+      req.user.id,
+      conversationHash,
+    );
+  }
+
+  @Patch(':conversation_hash/unpin')
+  @ApiOperation({
+    summary: 'Unpin this conversation. Not pinned: no change.',
+  })
+  @ApiOkResponse({ type: ConversationMessageResponseDto })
+  unpinConversation(
+    @Req() req: any,
+    @Param('conversation_hash') conversationHash: string,
+  ) {
+    return this.conversationsService.unpinConversation(
+      req.user.id,
+      conversationHash,
     );
   }
 

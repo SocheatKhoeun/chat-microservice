@@ -10,7 +10,11 @@ import { ChatEventsService } from '../../common/services/chat-events/chat-events
 import { generateHash } from '../../common/utils/generate-hash.util';
 import { directConversationKey } from '../../common/utils/conversation-key.util';
 import { isUniqueConstraintViolation } from '../../common/utils/prisma-error.util';
-import type { Prisma, conversations } from '../../../generated/prisma/client';
+import type {
+  Prisma,
+  conversation_members,
+  conversations,
+} from '../../../generated/prisma/client';
 import {
   conversation_member_role,
   conversation_type,
@@ -21,6 +25,7 @@ import {
   AddGroupMembersDto,
   ConversationListItemDto,
   ConversationListResponseDto,
+  ConversationMessageResponseDto,
   ConversationResponseDto,
   ConversationSettingsDto,
   CreateGroupConversationDto,
@@ -130,15 +135,108 @@ export class ConversationsService {
     const limit = query.take ?? 30;
     const archived = query.archived ?? false;
 
-    const memberships = await this.prismaService.conversation_members.findMany({
-      where: {
-        user_id: currentUserId,
-        left_at: null,
+    const items = await this.buildConversationListItems(
+      currentUserId,
+      {
         is_archived: archived,
         ...(query.cursor ? { conversation_id: { lt: query.cursor } } : {}),
       },
-      orderBy: [{ is_pinned: 'desc' }, { conversation_id: 'desc' }],
-      take: limit,
+      [{ is_pinned: 'desc' }, { conversation_id: 'desc' }],
+      limit,
+    );
+
+    const next_cursor =
+      items.length === limit ? items[items.length - 1].id : null;
+
+    const total_unread_conversations = await this.countUnreadConversations(
+      currentUserId,
+      { is_archived: false },
+    );
+
+    return new ConversationListResponseDto({
+      data: items,
+      next_cursor,
+      total_unread_conversations,
+    });
+  }
+
+  async listConversationsWithPins(
+    currentUserId: string,
+    ids: { pinned: number[]; unpinned: number[] },
+    query: Pick<ListConversationsQueryDto, 'cursor' | 'take'>,
+  ): Promise<ConversationListResponseDto> {
+    const limit = query.take ?? 30;
+    const newestFirst = [{ conversation_id: 'desc' as const }];
+
+    const [pinned, unpinned, total_unread_conversations] = await Promise.all([
+      query.cursor || ids.pinned.length === 0
+        ? ([] as ConversationListItemDto[])
+        : this.buildConversationListItems(
+            currentUserId,
+            { conversation_id: { in: ids.pinned } },
+            newestFirst,
+          ),
+      this.buildConversationListItems(
+        currentUserId,
+        {
+          conversation_id: {
+            in: ids.unpinned,
+            ...(query.cursor ? { lt: query.cursor } : {}),
+          },
+        },
+        newestFirst,
+        limit,
+      ),
+      this.countUnreadConversations(currentUserId, {
+        conversation_id: { in: [...ids.pinned, ...ids.unpinned] },
+      }),
+    ]);
+
+    const pinOrder = new Map(ids.pinned.map((id, index) => [id, index]));
+    pinned.sort((a, b) => pinOrder.get(a.id)! - pinOrder.get(b.id)!);
+    pinned.forEach((item) => (item.is_pinned = true));
+    unpinned.forEach((item) => (item.is_pinned = false));
+
+    return new ConversationListResponseDto({
+      data: [...pinned, ...unpinned],
+      next_cursor:
+        unpinned.length === limit ? unpinned[unpinned.length - 1].id : null,
+      total_unread_conversations,
+    });
+  }
+
+  /** How many of the user's matching conversations have unread messages. */
+  private countUnreadConversations(
+    currentUserId: string,
+    where: Prisma.conversation_membersWhereInput,
+  ): Promise<number> {
+    return this.prismaService.conversation_members.count({
+      where: {
+        ...where,
+        user_id: currentUserId,
+        left_at: null,
+        conversation: {
+          messages: {
+            some: {
+              sender_id: { not: currentUserId },
+              reads: { none: { user_id: currentUserId } },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  private async buildConversationListItems(
+    currentUserId: string,
+    where: Prisma.conversation_membersWhereInput,
+    orderBy: Prisma.conversation_membersOrderByWithRelationInput[],
+    take?: number,
+  ): Promise<ConversationListItemDto[]> {
+    const memberships = await this.prismaService.conversation_members.findMany({
+      where: { ...where, user_id: currentUserId, left_at: null },
+      orderBy,
+      take,
       include: {
         conversation: {
           include: {
@@ -157,14 +255,13 @@ export class ConversationsService {
       },
     });
 
-    const conversationIds = memberships.map((m) => m.conversation_id);
     const unreadCounts = await this.unreadCountsByConversation(
       currentUserId,
-      conversationIds,
+      memberships.map((m) => m.conversation_id),
     );
     const baseUrl = await this.settingService.getS3PublicUrl();
     // conversation_members.user_id already IS the other user's id, so no extra lookup is needed.
-    const items = memberships.map((membership) => {
+    return memberships.map((membership) => {
       const conversation = membership.conversation;
       const otherMember = conversation.members.find(
         (member) => member.user_id !== currentUserId,
@@ -192,32 +289,6 @@ export class ConversationsService {
         },
         baseUrl,
       );
-    });
-
-    const next_cursor =
-      items.length === limit ? items[items.length - 1].id : null;
-
-    const total_unread_conversations =
-      await this.prismaService.conversation_members.count({
-        where: {
-          user_id: currentUserId,
-          left_at: null,
-          is_archived: false,
-          conversation: {
-            messages: {
-              some: {
-                sender_id: { not: currentUserId },
-                reads: { none: { user_id: currentUserId } },
-              },
-            },
-          },
-        },
-      });
-
-    return new ConversationListResponseDto({
-      data: items,
-      next_cursor,
-      total_unread_conversations,
     });
   }
 
@@ -252,15 +323,10 @@ export class ConversationsService {
       conversationHash,
       currentUserId,
     );
-
+    // assertMembership has already checked the user is an active member.
     const member = conversation.members.find(
       (m) => m.user_id === currentUserId && !m.left_at,
-    );
-
-    if (!member)
-      throw new ForbiddenException(
-        'You are not a member of this conversation!||អ្នកមិនមែនជាសមាជិកនៃការសន្ទនានេះទេ!',
-      );
+    )!;
 
     const updated = await this.prismaService.conversation_members.update({
       where: { id: member.id },
@@ -278,16 +344,81 @@ export class ConversationsService {
       },
     });
 
+    return this.notifySettingsUpdated(currentUserId, conversationHash, updated);
+  }
+
+  // Pin a conversation in "All chats". Already pinned: nothing changes.
+  async pinConversation(
+    currentUserId: string,
+    conversationHash: string,
+  ): Promise<ConversationMessageResponseDto> {
+    const conversation = await this.assertMembership(
+      conversationHash,
+      currentUserId,
+    );
+    // assertMembership has already checked the user is an active member.
+    const member = conversation.members.find(
+      (m) => m.user_id === currentUserId && !m.left_at,
+    )!;
+
+    if (!member.is_pinned) {
+      const updated = await this.prismaService.conversation_members.update({
+        where: { id: member.id },
+        data: { is_pinned: true, pinned_at: new Date() },
+      });
+      this.notifySettingsUpdated(currentUserId, conversationHash, updated);
+    }
+
+    return new ConversationMessageResponseDto(
+      'Conversation pinned!||បានខ្ទាស់ការសន្ទនារួចរាល់!',
+    );
+  }
+
+  // Unpin a conversation in "All chats". Not pinned: nothing changes.
+  async unpinConversation(
+    currentUserId: string,
+    conversationHash: string,
+  ): Promise<ConversationMessageResponseDto> {
+    const conversation = await this.assertMembership(
+      conversationHash,
+      currentUserId,
+    );
+    // assertMembership has already checked the user is an active member.
+    const member = conversation.members.find(
+      (m) => m.user_id === currentUserId && !m.left_at,
+    )!;
+
+    if (member.is_pinned) {
+      const updated = await this.prismaService.conversation_members.update({
+        where: { id: member.id },
+        data: { is_pinned: false, pinned_at: null },
+      });
+      this.notifySettingsUpdated(currentUserId, conversationHash, updated);
+    }
+
+    return new ConversationMessageResponseDto(
+      'Conversation unpinned!||បានដោះខ្ទាស់ការសន្ទនារួចរាល់!',
+    );
+  }
+
+  // Self-only setting — broadcast to this user's other devices, never the
+  // rest of the conversation (nobody else needs to know you muted them).
+  private notifySettingsUpdated(
+    currentUserId: string,
+    conversationHash: string,
+    member: Pick<
+      conversation_members,
+      'is_muted' | 'is_archived' | 'is_pinned' | 'pinned_at'
+    >,
+  ): ConversationSettingsDto {
     const response = new ConversationSettingsDto({
       conversation_hash: conversationHash,
-      is_muted: updated.is_muted,
-      is_archived: updated.is_archived,
-      is_pinned: updated.is_pinned,
-      pinned_at: updated.pinned_at,
+      is_muted: member.is_muted,
+      is_archived: member.is_archived,
+      is_pinned: member.is_pinned,
+      pinned_at: member.pinned_at,
     });
 
-    // Self-only setting — broadcast to this user's other devices, never the
-    // rest of the conversation (nobody else needs to know you muted them).
     this.chatEventsService.safeBroadcast(() =>
       this.chatEventsService.notifyUser(
         currentUserId,

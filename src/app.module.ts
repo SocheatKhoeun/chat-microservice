@@ -9,6 +9,7 @@ import { MessagesModule } from './modules/messages/messages.module';
 import { ChatModule } from './modules/chat/chat.module';
 import { AttachmentsModule } from './modules/attachments/attachments.module';
 import { BlocksModule } from './modules/blocks/blocks.module';
+import { FoldersModule } from './modules/folders/folders.module';
 import { RequestLogMiddleware } from './common/middleware/request-log.middleware';
 
 @Module({
@@ -21,6 +22,7 @@ import { RequestLogMiddleware } from './common/middleware/request-log.middleware
     ChatModule,
     AttachmentsModule,
     BlocksModule,
+    FoldersModule,
   ],
   controllers: [AppController],
   providers: [AppService],
