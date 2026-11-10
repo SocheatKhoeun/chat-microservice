@@ -724,6 +724,61 @@ set differently.
   folder (as in [§5.6](#56-unread-count)) and reconcile on the next
   `GET /v1/folders`.
 
+### 3.8 Topics (groups only)
+
+Topics split a group into named threads, like Telegram forum topics.
+Messages outside any topic are in **General** (`topic_id: null`). Full design:
+[`GROUP_TOPICS.md`](./GROUP_TOPICS.md).
+
+| Method | Path | Who | Description |
+|---|---|---|---|
+| `GET` | `/v1/conversations/:hash/topics` | member | General + topics, latest activity first. |
+| `POST` | `/v1/conversations/:hash/topics` | owner/admin | Create: `{ name, emoji? }` → `201` topic. |
+| `PATCH` | `/v1/conversations/:hash/topics/:topic_hash` | owner/admin | Any of `name`, `emoji` (`null` removes), `is_closed`. |
+| `DELETE` | `/v1/conversations/:hash/topics/:topic_hash` | owner/admin | Delete (hides the topic and its messages). |
+
+`GET .../topics` response:
+```json
+{
+  "general": { "last_message": { /* MessageResponseDto */ }, "unread_count": 1 },
+  "data": [
+    {
+      "id": 12, "hash": "hSbiHEqtb6ivWR0m", "name": "Announcements", "emoji": "📢",
+      "is_closed": false, "created_by": "user_id",
+      "created_at": "...", "updated_at": "...",
+      "last_message": { /* MessageResponseDto or null */ }, "unread_count": 2
+    }
+  ]
+}
+```
+Create and update return the same topic shape with `last_message: null` and
+`unread_count: 0`.
+
+Opening a topic uses the normal message list:
+`GET /v1/conversations/:hash?topic_hash=<topic_hash>&limit=30` (then
+`&cursor=<next_cursor>`), or `?topic_hash=general` for General. The response is
+the usual `{ data, next_cursor }`, so the chat screen renders a topic as-is;
+the topic's name and badge come from the topic list.
+
+**Messages in topics** — all fields optional, so older app versions work unchanged:
+- **Send** (`POST /v1/conversations/:hash` or WS `message:send`): add
+  `topic_hash`; omit it (or send `"general"`) for General.
+- **List** (`GET /v1/conversations/:hash` or WS `list_messages`):
+  `?topic_hash=<hash>` for one topic, `?topic_hash=general` for General; omit
+  for every visible message (the old behaviour).
+- **Read** (WS `message:read`): add `topic_hash` to mark only that topic (or
+  `"general"`); omit to mark the whole conversation. The ack and the
+  `message:read` broadcast include `topic_hash` (null when omitted).
+- Every message now has `topic_id` (a topic's `id`, or null). Use it to place
+  `message:new` in the right topic.
+
+**Rules:** only the owner and admins post in a **closed** topic (`403 This
+topic is closed!` for members). A reply must be in the same topic as the
+message it replies to (`400`). Forwarded messages land in General. A deleted
+topic's messages disappear from every list, search, unread count and
+`last_message`. Topics don't exist in direct chats (`400`). Unknown, deleted or
+another group's topic: `404 Topic not found!`.
+
 ---
 
 ## 4. WebSocket API reference
@@ -900,6 +955,9 @@ same time:
 | `user:blocked` | **You** blocked someone (your other devices only — the blocked user is never told) | `{ user_id, created_at }` |
 | `user:unblocked` | Same, for unblocking | `{ user_id }` |
 | `folders:updated` | **Your own other devices only** — you created, edited, reordered or deleted a folder, or changed its conversations or pins | `{}` — refetch `GET /v1/folders` |
+| `topic:created` | A topic was created in a group you're in | `{ conversation_hash, topic }` |
+| `topic:updated` | A topic was renamed, its emoji changed, or it was closed/reopened | `{ conversation_hash, topic }` |
+| `topic:deleted` | A topic was deleted — remove it and its messages | `{ conversation_hash, topic_hash }` |
 
 `conversation:settings_updated`/`user:blocked`/`user:unblocked`/`folders:updated` are the
 four events that go **only** to your own personal room (multi-device

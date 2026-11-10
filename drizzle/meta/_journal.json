@@ -50,6 +50,13 @@
       "when": 1794067637918,
       "tag": "0006_add_conversation_folders",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "5",
+      "when": 1794282638774,
+      "tag": "0007_add_group_topics",
+      "breakpoints": true
     }
   ]
 }

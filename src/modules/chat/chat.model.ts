@@ -27,6 +27,12 @@ export class MarkReadDto {
   @IsString()
   @IsNotEmpty()
   conversation_hash!: string;
+
+  // Only this topic (its hash) or "general"; omit for the whole conversation
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  topic_hash?: string;
 }
 
 export class TypingDto {
@@ -60,6 +66,12 @@ export class WsSendMessageDto {
   @ValidateNested({ each: true })
   @Type(() => AttachmentInputDto)
   attachments?: AttachmentInputDto[];
+
+  // Group topic hash; omit for General
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  topic_hash?: string;
 }
 
 export class CallInviteDto {
@@ -141,4 +153,10 @@ export class ListMessagesWsDto {
   @Min(1)
   @Max(100)
   limit?: number;
+
+  // Only this topic (its hash) or "general"; omit for all messages
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  topic_hash?: string;
 }

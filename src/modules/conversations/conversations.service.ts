@@ -141,6 +141,8 @@ export class ConversationsService {
     const unreadMessage = {
       sender_id: { not: currentUserId },
       reads: { none: { user_id: currentUserId } },
+      // skip messages in a deleted topic
+      OR: [{ topic_id: null }, { topic: { status: 1 } }],
     };
 
     const [pinned, unread, rest, total_unread_conversations] =
@@ -203,6 +205,7 @@ export class ConversationsService {
             some: {
               sender_id: { not: currentUserId },
               reads: { none: { user_id: currentUserId } },
+              OR: [{ topic_id: null }, { topic: { status: 1 } }],
             },
           },
         },
@@ -304,6 +307,8 @@ export class ConversationsService {
             some: {
               sender_id: { not: currentUserId },
               reads: { none: { user_id: currentUserId } },
+              // skip messages in a deleted topic
+              OR: [{ topic_id: null }, { topic: { status: 1 } }],
             },
           },
         },
@@ -326,6 +331,7 @@ export class ConversationsService {
           include: {
             members: true,
             messages: {
+              where: { OR: [{ topic_id: null }, { topic: { status: 1 } }] },
               orderBy: { id: 'desc' },
               take: 1,
               include: {
@@ -389,6 +395,8 @@ export class ConversationsService {
         conversation_id: { in: conversationIds },
         sender_id: { not: currentUserId },
         reads: { none: { user_id: currentUserId } },
+        // skip messages in a deleted topic
+        OR: [{ topic_id: null }, { topic: { status: 1 } }],
       },
       _count: { _all: true },
     });
@@ -941,14 +949,14 @@ export class ConversationsService {
     );
   }
 
-  private assertGroupType(conversation: ConversationWithMembers): void {
+  assertGroupType(conversation: ConversationWithMembers): void {
     if (conversation.type !== conversation_type.group)
       throw new BadRequestException(
         'This only applies to group conversations!||នេះអនុវត្តតែចំពោះការសន្ទនាជាក្រុមប៉ុណ្ណោះ!',
       );
   }
 
-  private assertGroupAdmin(
+  assertGroupAdmin(
     conversation: ConversationWithMembers,
     userId: string,
   ): void {

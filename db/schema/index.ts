@@ -14,3 +14,4 @@ export * from './calls';
 export * from './call-participants';
 export * from './conversation-folders';
 export * from './conversation-folder-items';
+export * from './conversation-topics';

@@ -13,7 +13,7 @@ CREATE TABLE `conversation_folders` (
     UNIQUE INDEX `conversation_folders_hash_key`(`hash`),
     INDEX `conversation_folders_user_id_status_position_idx`(`user_id`, `status`, `position`),
     PRIMARY KEY (`id`)
-) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
 
 -- CreateTable
 CREATE TABLE `conversation_folder_items` (
@@ -27,7 +27,7 @@ CREATE TABLE `conversation_folder_items` (
     INDEX `conversation_folder_items_conversation_id_idx`(`conversation_id`),
     UNIQUE INDEX `conversation_folder_items_folder_id_conversation_id_key`(`folder_id`, `conversation_id`),
     PRIMARY KEY (`id`)
-) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
 
 -- AddForeignKey
 ALTER TABLE `conversation_folders` ADD CONSTRAINT `conversation_folders_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;

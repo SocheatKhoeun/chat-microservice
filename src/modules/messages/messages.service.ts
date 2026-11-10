@@ -12,6 +12,7 @@ import type { Prisma } from '../../../generated/prisma/client';
 import {
   conversation_type,
   message_type,
+  conversation_member_role,
 } from '../../../generated/prisma/enums';
 import { ConversationsService } from '../conversations/conversations.service';
 import { BlocksService } from '../blocks/blocks.service';
@@ -69,12 +70,35 @@ export class MessagesService {
         );
     }
 
+    const topic =
+      dto.topic_hash && dto.topic_hash !== 'general'
+        ? await this.findActiveTopic(conversation.id, dto.topic_hash)
+        : null;
+
+    if (topic?.is_closed) {
+      const member = conversation.members.find(
+        (m) => m.user_id === currentUserId && !m.left_at,
+      );
+      if (
+        member?.role !== conversation_member_role.owner &&
+        member?.role !== conversation_member_role.admin
+      )
+        throw new ForbiddenException(
+          'This topic is closed!||ប្រធានបទនេះត្រូវបានបិទ!',
+        );
+    }
+
     const repliedMessage = dto.replied_message_hash
       ? await this.assertRepliableMessage(
           conversation.id,
           dto.replied_message_hash,
         )
       : null;
+
+    if (repliedMessage && repliedMessage.topic_id !== (topic?.id ?? null))
+      throw new BadRequestException(
+        'You can only reply to a message in the same topic!||អ្នកអាចឆ្លើយតបតែសារក្នុងប្រធានបទដូចគ្នាប៉ុណ្ណោះ!',
+      );
 
     const created = await this.prismaService.messages.create({
       data: {
@@ -84,6 +108,7 @@ export class MessagesService {
         type: dto.type ?? message_type.text,
         ...encryptMessageContent(dto.content),
         replied_message_id: repliedMessage?.id,
+        topic_id: topic?.id ?? null,
         attachments: dto.attachments?.length
           ? {
               create: dto.attachments.map((a) => ({
@@ -109,17 +134,21 @@ export class MessagesService {
     return response;
   }
 
+  // topicHash: only that topic, or "general"; omit for the whole conversation
   async markConversationRead(
     currentUserId: string,
     conversationHash: string,
+    topicHash?: string,
   ): Promise<MarkReadResultDto> {
     const conversation = await this.conversationsService.assertMembership(
       conversationHash,
       currentUserId,
     );
+    const topicWhere = await this.topicWhere(conversation.id, topicHash);
 
     const unreadMessages = await this.prismaService.messages.findMany({
       where: {
+        ...topicWhere,
         conversation_id: conversation.id,
         sender_id: { not: currentUserId },
         reads: { none: { user_id: currentUserId } },
@@ -153,6 +182,7 @@ export class MessagesService {
         unreadMessages.length > 0
           ? unreadMessages[unreadMessages.length - 1].id
           : null,
+      topic_hash: topicHash ?? null,
     });
 
     this.broadcastToConversation(conversation, 'message:read', {
@@ -175,9 +205,11 @@ export class MessagesService {
     );
 
     const limit = query.limit ?? 20;
+    const topicWhere = await this.topicWhere(conversation.id, query.topic_hash);
 
     const found = await this.prismaService.messages.findMany({
       where: {
+        ...topicWhere,
         conversation_id: conversation.id,
         ...(query.cursor ? { id: { lt: query.cursor } } : {}),
       },
@@ -240,7 +272,8 @@ export class MessagesService {
 
     const candidates = await this.prismaService.messages.findMany({
       where: {
-        ...scope,
+        // skip messages in a deleted topic
+        AND: [scope, { OR: [{ topic_id: null }, { topic: { status: 1 } }] }],
         deleted_at: null,
         message_conent: { not: null },
         ...(query.cursor ? { id: { lt: query.cursor } } : {}),
@@ -644,6 +677,28 @@ export class MessagesService {
       );
 
     return message;
+  }
+
+  // Message filter for a topic: undefined = every visible message,
+  // "general" = no topic, else that topic (404 if it isn't an active topic here)
+  private async topicWhere(
+    conversationId: number,
+    topicHash?: string,
+  ): Promise<Prisma.messagesWhereInput> {
+    if (!topicHash)
+      return { OR: [{ topic_id: null }, { topic: { status: 1 } }] };
+    if (topicHash === 'general') return { topic_id: null };
+    const topic = await this.findActiveTopic(conversationId, topicHash);
+    return { topic_id: topic.id };
+  }
+
+  private async findActiveTopic(conversationId: number, topicHash: string) {
+    const topic = await this.prismaService.conversation_topics.findFirst({
+      where: { hash: topicHash, conversation_id: conversationId, status: 1 },
+    });
+    if (!topic)
+      throw new NotFoundException('Topic not found!||រកមិនឃើញប្រធានបទ!');
+    return topic;
   }
 
   private activeMemberIds(conversation: {

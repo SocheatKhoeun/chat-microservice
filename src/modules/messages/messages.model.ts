@@ -151,6 +151,15 @@ export class SendMessageDto {
 
   @ApiPropertyOptional({
     description:
+      'Post into this group topic (its hash). Omit for General (no topic).',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  topic_hash?: string;
+
+  @ApiPropertyOptional({
+    description:
       'Media attachments for this message (already uploaded elsewhere; this just records the URLs).',
     type: [AttachmentInputDto],
   })
@@ -212,6 +221,15 @@ export class ListMessagesQueryDto {
   @Min(1)
   @Max(100)
   limit?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Only this group topic (its hash), or "general" for messages outside any topic. Omit for all messages.',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  topic_hash?: string;
 }
 
 export class SearchMessagesQueryDto {
@@ -312,6 +330,7 @@ type MessageInput = Pick<
   | 'pinned_at'
   | 'pinned_by'
   | 'original_sender_id'
+  | 'topic_id'
   | 'created_at'
 > & {
   replied_message?: RepliedMessageInput | null;
@@ -447,6 +466,14 @@ export class MessageResponseDto implements Pick<
   })
   original_sender_id: string | null;
 
+  @ApiPropertyOptional({
+    description:
+      'The group topic this message is in (a topic `id`); null = General (no topic).',
+    type: Number,
+    nullable: true,
+  })
+  topic_id: number | null;
+
   @ApiProperty({ description: 'When this message was sent.' })
   created_at: Date;
 
@@ -478,6 +505,7 @@ export class MessageResponseDto implements Pick<
     this.pinned_by = message.pinned_by;
     this.is_forwarded = !!message.original_sender_id;
     this.original_sender_id = message.original_sender_id;
+    this.topic_id = message.topic_id;
     this.created_at = message.created_at;
   }
 }
@@ -499,14 +527,24 @@ export class MarkReadResultDto {
   })
   last_read_message_id: number | null;
 
+  @ApiPropertyOptional({
+    description:
+      'The topic that was marked read ("general" for General); null = the whole conversation.',
+    type: String,
+    nullable: true,
+  })
+  topic_hash: string | null;
+
   constructor(result: {
     conversation_hash: string;
     read_count: number;
     last_read_message_id: number | null;
+    topic_hash: string | null;
   }) {
     this.conversation_hash = result.conversation_hash;
     this.read_count = result.read_count;
     this.last_read_message_id = result.last_read_message_id;
+    this.topic_hash = result.topic_hash;
   }
 }
 

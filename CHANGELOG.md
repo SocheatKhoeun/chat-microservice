@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+### Added
+- `src/modules/topics/` (`TopicsModule`) — topics in group conversations, like Telegram forum topics
+  (`docs/GROUP_TOPICS.md`; QA/UAT plan `docs/GROUP_TOPICS_QA_UAT_TEST_PLAN.md`; mobile reference
+  `docs/MOBILE_INTEGRATION.md` §3.8):
+  - `GET /api/v1/conversations/:conversation_hash/topics` — General + topics with `last_message`
+    and `unread_count`, latest activity first.
+  - `POST`, `PATCH /:topic_hash`, `DELETE /:topic_hash` under the same path — owner/admin only;
+    close/reopen with `is_closed` (members can't post in a closed topic); delete is a soft delete
+    that hides the topic and its messages.
+  - Socket events `topic:created`, `topic:updated`, `topic:deleted`.
+  - Table `conversation_topics` and nullable `messages.topic_id` (Prisma migration
+    `20261110000000_add_group_topics`, Drizzle `0007_add_group_topics`).
+- Optional `topic_hash` on sending (REST and WS `message:send`), listing (REST and WS
+  `list_messages`, `"general"` for messages outside any topic) and WS `message:read`. Message
+  responses gain `topic_id`. Replies must stay in the same topic.
+
+### Changed
+- Unread counts, `last_message`, message lists and search skip messages in deleted topics.
+
+### Fixed
+- `prisma/migrations/20261107000000_add_chat_folders` used `utf8mb4_unicode_ci`, which can't hold a
+  foreign key to the `utf8mb4_general_ci` `users` table; now `utf8mb4_general_ci`.
+
 ## [0.0.5] - 2026-11-10
 
 ### Added
