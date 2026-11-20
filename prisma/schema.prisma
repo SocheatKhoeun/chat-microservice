@@ -28,6 +28,10 @@ model oauth_clients {
   is_disabled   Boolean  @default(false)
   // sec-oms-11d: ON -> this client's users start a first chat only via the trusted server routes
   first_contact_server_only Boolean @default(false)
+  // sec-chat-token (b): ON -> /v1/auth/login and v1/server/* only from server_ip_allowlist (empty = refused)
+  login_server_only Boolean @default(false)
+  // sec-chat-token (b): optional source IPs / CIDRs (comma or space separated) for login + server routes
+  server_ip_allowlist String? @db.VarChar(1024)
   created_at    DateTime @default(now())
   updated_at    DateTime @updatedAt
 

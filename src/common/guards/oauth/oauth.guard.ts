@@ -1,11 +1,17 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
 import { compare } from 'bcrypt';
 import { PrismaService } from 'src/core/services/prisma/prisma.service';
+import { clientRouteRefusal, sourceIp } from './oauth-client-access';
+
+/** sec-chat-token: one answer for every client-route refusal (it says nothing about which rule refused). */
+export const CLIENT_ROUTE_FORBIDDEN =
+  'this client may not use this route from here||កម្មវិធីនេះមិនអាចប្រើផ្លូវនេះពីទីនេះបានទេ!';
 
 @Injectable()
 export class OauthGuard implements CanActivate {
@@ -39,6 +45,11 @@ export class OauthGuard implements CanActivate {
       throw new UnauthorizedException([
         'invalid oauth clientId or clientSecret||ព័ត៌មានសម្គាល់កម្មវិធីមិនត្រឹមត្រូវ!',
       ]);
+
+    // sec-chat-token (b): the client's own row decides (never a header); checked after the secret, so an
+    // unauthenticated caller still gets the same 401 as before
+    if (clientRouteRefusal(oauthClient, sourceIp(request)))
+      throw new ForbiddenException([CLIENT_ROUTE_FORBIDDEN]);
 
     request.oauthClient = oauthClient;
     return true;
