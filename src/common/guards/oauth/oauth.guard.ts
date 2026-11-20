@@ -1,7 +1,6 @@
 import {
   CanActivate,
   ExecutionContext,
-  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -9,9 +8,12 @@ import { compare } from 'bcrypt';
 import { PrismaService } from 'src/core/services/prisma/prisma.service';
 import { clientRouteRefusal, sourceIp } from './oauth-client-access';
 
-/** sec-chat-token: one answer for every client-route refusal (it says nothing about which rule refused). */
-export const CLIENT_ROUTE_FORBIDDEN =
-  'this client may not use this route from here||កម្មវិធីនេះមិនអាចប្រើផ្លូវនេះពីទីនេះបានទេ!';
+/**
+ * One answer for every refusal: a bad header, an unknown or disabled client, a wrong secret and (sec-chat-token,
+ * Cyber nit) a right secret from a source the client row does not allow, so no answer confirms a valid secret.
+ */
+export const INVALID_CLIENT =
+  'invalid oauth clientId or clientSecret||ព័ត៌មានសម្គាល់កម្មវិធីមិនត្រឹមត្រូវ!';
 
 @Injectable()
 export class OauthGuard implements CanActivate {
@@ -23,9 +25,7 @@ export class OauthGuard implements CanActivate {
 
     const basicMatch = /^Basic\s+([A-Za-z0-9._~+/]+=*)$/.exec(basic);
     if (!basicMatch)
-      throw new UnauthorizedException([
-        'invalid oauth clientId or clientSecret||ព័ត៌មានសម្គាល់កម្មវិធីមិនត្រឹមត្រូវ!',
-      ]);
+      throw new UnauthorizedException([INVALID_CLIENT]);
 
     const base64Credentials = basicMatch[1];
     const [clientId, clientSecret] = Buffer.from(base64Credentials, 'base64')
@@ -37,19 +37,15 @@ export class OauthGuard implements CanActivate {
     });
 
     if (!oauthClient || oauthClient.is_disabled)
-      throw new UnauthorizedException([
-        'invalid oauth clientId or clientSecret||ព័ត៌មានសម្គាល់កម្មវិធីមិនត្រឹមត្រូវ!',
-      ]);
+      throw new UnauthorizedException([INVALID_CLIENT]);
 
     if (!(await compare(clientSecret, oauthClient.client_secret)))
-      throw new UnauthorizedException([
-        'invalid oauth clientId or clientSecret||ព័ត៌មានសម្គាល់កម្មវិធីមិនត្រឹមត្រូវ!',
-      ]);
+      throw new UnauthorizedException([INVALID_CLIENT]);
 
-    // sec-chat-token (b): the client's own row decides (never a header); checked after the secret, so an
-    // unauthenticated caller still gets the same 401 as before
+    // sec-chat-token (b): the client's own row decides (never a header). Checked after the secret, and refused
+    // with the same 401 as a wrong secret, so the answer never tells a caller that its secret was right
     if (clientRouteRefusal(oauthClient, sourceIp(request)))
-      throw new ForbiddenException([CLIENT_ROUTE_FORBIDDEN]);
+      throw new UnauthorizedException([INVALID_CLIENT]);
 
     request.oauthClient = oauthClient;
     return true;
