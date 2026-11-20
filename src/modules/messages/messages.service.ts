@@ -423,6 +423,11 @@ export class MessagesService {
       conversationHash,
       currentUserId,
     );
+    // sec-oms-11b: a pending requester adds no content
+    this.conversationsService.assertNotPendingRequester(
+      conversation,
+      currentUserId,
+    );
     const message = await this.getOwnedMessage(conversation.id, messageHash);
 
     if (message.deleted_at)

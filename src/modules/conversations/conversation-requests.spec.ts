@@ -193,6 +193,7 @@ describe('sec-oms-11b pending requester can add no content (own user token)', ()
         (h) =>
           h.messages.reactToMessage('s', 'dm', 'm1', { emoji: '👍' } as any),
       ],
+      ['pin', (h) => h.messages.pinMessage('s', 'dm', 'm1')],
       [
         'forward into it',
         (h) =>
