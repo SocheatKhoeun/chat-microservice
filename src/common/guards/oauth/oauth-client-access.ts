@@ -61,5 +61,7 @@ export function clientRouteRefusal(
   if (count === 0) return client.login_server_only ? 'no_allowlist' : null;
   const family = isIP(ip);
   if (!family) return 'ip_not_allowed';
-  return list.check(ip, family === 6 ? 'ipv6' : 'ipv4') ? null : 'ip_not_allowed';
+  return list.check(ip, family === 6 ? 'ipv6' : 'ipv4')
+    ? null
+    : 'ip_not_allowed';
 }
