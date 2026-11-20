@@ -24,8 +24,7 @@ export class OauthGuard implements CanActivate {
     const basic = request.headers.authorization;
 
     const basicMatch = /^Basic\s+([A-Za-z0-9._~+/]+=*)$/.exec(basic);
-    if (!basicMatch)
-      throw new UnauthorizedException([INVALID_CLIENT]);
+    if (!basicMatch) throw new UnauthorizedException([INVALID_CLIENT]);
 
     const base64Credentials = basicMatch[1];
     const [clientId, clientSecret] = Buffer.from(base64Credentials, 'base64')
