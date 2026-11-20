@@ -57,6 +57,15 @@ export class ConversationsService {
     dto: StartDirectConversationDto,
     oauthClientId: number | null,
   ): Promise<ConversationResponseDto> {
+    // sec-oms-11d: with the client flag ON a user token only resumes an existing conversation; checked
+    // before any user lookup or creation, so the refusal says nothing about the target
+    if (
+      dto.user_id !== currentUserId &&
+      (await this.firstContactServerOnly(currentUserId)) &&
+      !(await this.hasDirectConversation(currentUserId, dto.user_id))
+    )
+      throw this.firstContactForbidden();
+
     const targetUser = await this.findOrCreateUser(dto.user_id, oauthClientId);
 
     const targetUserId = targetUser.id;
@@ -562,8 +571,16 @@ export class ConversationsService {
    */
   async openRequest(
     oauthClientId: number,
-    dto: { sender_id: string; receiver_id: string; message: string },
+    dto: {
+      sender_id: string;
+      receiver_id: string;
+      message: string;
+      hold?: boolean;
+    },
   ): Promise<ConversationResponseDto> {
+    // sec-oms-11d: hold:false (same organisation) opens without a request hold; it never lifts a hold
+    // and a pending requester still adds nothing
+    const hold = dto.hold !== false;
     if (dto.sender_id === dto.receiver_id)
       throw new BadRequestException(
         'You cannot start a conversation with yourself!||អ្នកមិនអាចជជែកជាមួយខ្លួនឯងបានទេ!',
@@ -578,6 +595,7 @@ export class ConversationsService {
       sender.id,
       receiver.id,
     );
+    if (!hold) this.assertNotPendingRequester(directConversation, sender.id);
 
     const { conversation, message } = await this.prismaService.$transaction(
       async (tx) => {
@@ -588,10 +606,12 @@ export class ConversationsService {
           ],
           skipDuplicates: true,
         });
-        const conversation = await tx.conversations.update({
-          where: { id: directConversation.id },
-          data: { request_by: sender.id },
-        });
+        const conversation = hold
+          ? await tx.conversations.update({
+              where: { id: directConversation.id },
+              data: { request_by: sender.id },
+            })
+          : directConversation;
         const message = await tx.messages.create({
           data: {
             hash: generateHash(),
@@ -704,6 +724,7 @@ export class ConversationsService {
         'A group needs at least one other member!||ក្រុមត្រូវការសមាជិកយ៉ាងហោចណាស់ម្នាក់ទៀត!',
       );
 
+    await this.assertAcceptedContacts(currentUserId, memberIds);
     await this.assertUsersExist(memberIds);
 
     const conversation = await this.prismaService.$transaction(async (tx) => {
@@ -822,6 +843,7 @@ export class ConversationsService {
         'No new members to add!||គ្មានសមាជិកថ្មីត្រូវបន្ថែមទេ!',
       );
 
+    await this.assertAcceptedContacts(currentUserId, newIds);
     await this.assertUsersExist(newIds);
 
     const joinedAt = new Date();
@@ -1017,6 +1039,62 @@ export class ConversationsService {
     );
 
     return new GroupMemberDto(updated);
+  }
+
+  /** sec-oms-11d: the actor's own client flag, read from the DB (never from the request). */
+  private async firstContactServerOnly(userId: string): Promise<boolean> {
+    const user = await this.prismaService.users.findUnique({
+      where: { id: userId },
+      select: { oauth_client: { select: { first_contact_server_only: true } } },
+    });
+    return user?.oauth_client?.first_contact_server_only === true;
+  }
+
+  /** sec-oms-11d: one refusal for every case (unknown user, no conversation, not a contact). */
+  private firstContactForbidden(): ForbiddenException {
+    return new ForbiddenException(
+      'Send a contact request from the app first!||សូមផ្ញើសំណើទំនាក់ទំនងពីកម្មវិធីជាមុនសិន!',
+    );
+  }
+
+  private async hasDirectConversation(
+    userId: string,
+    otherId: string,
+  ): Promise<boolean> {
+    const found = await this.prismaService.conversations.findFirst({
+      where: {
+        direct_key: directConversationKey(userId, otherId),
+        type: conversation_type.direct,
+        members: { some: { user_id: userId, left_at: null } },
+      },
+      select: { id: true },
+    });
+    return !!found;
+  }
+
+  /**
+   * sec-oms-11d: with the client flag ON, a group may hold only the actor's accepted contacts: users
+   * with a direct conversation with the actor and no pending request (request_by null).
+   */
+  private async assertAcceptedContacts(
+    userId: string,
+    memberIds: string[],
+  ): Promise<void> {
+    if (!(await this.firstContactServerOnly(userId))) return;
+    const rows = await this.prismaService.conversations.findMany({
+      where: {
+        type: conversation_type.direct,
+        request_by: null,
+        direct_key: {
+          in: memberIds.map((id) => directConversationKey(userId, id)),
+        },
+        members: { some: { user_id: userId, left_at: null } },
+      },
+      select: { direct_key: true },
+    });
+    const keys = new Set(rows.map((row) => row.direct_key));
+    if (memberIds.some((id) => !keys.has(directConversationKey(userId, id))))
+      throw this.firstContactForbidden();
   }
 
   private async findOrCreateUser(userId: string, oauthClientId: number | null) {

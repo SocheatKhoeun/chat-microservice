@@ -64,6 +64,13 @@
       "when": 1795193621432,
       "tag": "0008_add_conversation_request_by",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "5",
+      "when": 1795195589770,
+      "tag": "0009_add_oauth_client_first_contact_server_only",
+      "breakpoints": true
     }
   ]
 }
