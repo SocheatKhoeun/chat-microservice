@@ -387,6 +387,8 @@ export class ConversationsService {
           is_archived: membership.is_archived,
           is_pinned: membership.is_pinned,
           unread_count: unreadCounts.get(conversation.id) ?? 0,
+          request_by: conversation.request_by,
+          current_user_id: currentUserId,
         },
         baseUrl,
       );
