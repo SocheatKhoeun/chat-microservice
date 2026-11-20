@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { UnauthorizedException } from '@nestjs/common';
 import { hashSync } from 'bcrypt';
 import { JwtService } from '@nestjs/jwt';
-import { OauthGuard, CLIENT_ROUTE_FORBIDDEN } from './oauth.guard';
+import { OauthGuard, INVALID_CLIENT } from './oauth.guard';
 import {
   clientRouteRefusal,
   parseAllowList,
@@ -57,11 +57,14 @@ function run(
     (e): Run => ({ e, request }),
   );
 }
+// Cyber nit: a refused source gets exactly the 401 of a wrong secret (status and body), so it never confirms
+// that the secret was right
 const forbidden = (r: any) => {
-  expect(r.e).toBeInstanceOf(ForbiddenException);
-  expect(r.e.getResponse()).toMatchObject({
-    message: [CLIENT_ROUTE_FORBIDDEN],
-  });
+  expect(r.e).toBeInstanceOf(UnauthorizedException);
+  expect(r.e.getStatus()).toBe(401);
+  expect(r.e.getResponse()).toEqual(
+    new UnauthorizedException([INVALID_CLIENT]).getResponse(),
+  );
   expect(r.request.oauthClient).toBeUndefined();
 };
 
@@ -87,7 +90,7 @@ describe('sec-chat-token (b) flag OFF: unchanged', () => {
 });
 
 describe('sec-chat-token (b) flag ON / allow-list', () => {
-  it('login_server_only with no valid allow-list entry: every call 403 (fails closed); wrong secret stays 401', async () => {
+  it('login_server_only with no valid allow-list entry: every call refused with the wrong-secret 401 (fails closed)', async () => {
     forbidden(await run({ login_server_only: true }, '127.0.0.1'));
     forbidden(
       await run(
@@ -100,7 +103,7 @@ describe('sec-chat-token (b) flag ON / allow-list', () => {
     ).toBeInstanceOf(UnauthorizedException);
   });
 
-  it('allow-list: IPv4 CIDR, exact IPv6, IPv4-mapped IPv6; anything else 403', async () => {
+  it('allow-list: IPv4 CIDR, exact IPv6, IPv4-mapped IPv6; anything else refused (401)', async () => {
     const c = {
       login_server_only: true,
       server_ip_allowlist: '10.0.0.0/24, 2001:db8::1 192.168.5.7',
@@ -207,5 +210,15 @@ describe('sec-chat-token (b) a short chat session works (session_duration 15 min
     const p: any = jwt.decode(out.access_token);
     expect(p.sub).toBe('u1');
     expect(p.exp - p.iat).toBe(900);
+  });
+});
+
+describe('sec-chat-token (b) Cyber nit: a right secret from a refused source looks like a wrong secret', () => {
+  it('same status and body as a wrong secret', async () => {
+    const c = { login_server_only: true, server_ip_allowlist: '10.0.0.5' };
+    const right = await run(c, '203.0.113.9');
+    const wrong = await run(c, '10.0.0.5', { secret: 'nope' });
+    expect(right.e.getStatus()).toBe(wrong.e.getStatus());
+    expect(right.e.getResponse()).toEqual(wrong.e.getResponse());
   });
 });
