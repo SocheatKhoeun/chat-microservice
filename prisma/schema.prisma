@@ -26,6 +26,8 @@ model oauth_clients {
   client_secret String
   grant_type_id Int
   is_disabled   Boolean  @default(false)
+  // sec-oms-11d: ON -> this client's users start a first chat only via the trusted server routes
+  first_contact_server_only Boolean @default(false)
   created_at    DateTime @default(now())
   updated_at    DateTime @updatedAt
 
