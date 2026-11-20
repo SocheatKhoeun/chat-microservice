@@ -19,6 +19,10 @@ export const oauthClients = mysqlTable('oauth_clients', {
   first_contact_server_only: boolean('first_contact_server_only')
     .default(false)
     .notNull(),
+  // sec-chat-token (b): ON -> /v1/auth/login and v1/server/* only from server_ip_allowlist (empty = refused)
+  login_server_only: boolean('login_server_only').default(false).notNull(),
+  // sec-chat-token (b): optional source IPs / CIDRs (comma or space separated) for login + server routes
+  server_ip_allowlist: varchar('server_ip_allowlist', { length: 1024 }),
   created_at: timestamp('created_at').defaultNow().notNull(),
   updated_at: timestamp('updated_at').defaultNow().onUpdateNow().notNull(),
 });

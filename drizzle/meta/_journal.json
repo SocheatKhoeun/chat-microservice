@@ -71,6 +71,13 @@
       "when": 1795195589770,
       "tag": "0009_add_oauth_client_first_contact_server_only",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "5",
+      "when": 1795195649770,
+      "tag": "0010_add_oauth_client_login_server_only",
+      "breakpoints": true
     }
   ]
 }
