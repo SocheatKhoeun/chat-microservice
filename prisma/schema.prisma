@@ -87,6 +87,8 @@ model conversations {
   avatar_url  String?            @db.VarChar(255)
   created_by  String?            @db.VarChar(255)
   direct_key  String?            @unique @db.VarChar(255)
+  /// sec-oms-11b: while set, the request is pending and this requester may add no content (only the trusted client opens / accepts)
+  request_by  String?            @db.VarChar(255)
 
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt

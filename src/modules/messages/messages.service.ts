@@ -58,6 +58,11 @@ export class MessagesService {
       conversationHash,
       currentUserId,
     );
+    // sec-oms-11b: a pending requester adds no content
+    this.conversationsService.assertNotPendingRequester(
+      conversation,
+      currentUserId,
+    );
 
     if (conversation.type === conversation_type.direct) {
       const otherMember = conversation.members.find(
@@ -322,6 +327,11 @@ export class MessagesService {
       conversationHash,
       currentUserId,
     );
+    // sec-oms-11b: a pending requester adds no content
+    this.conversationsService.assertNotPendingRequester(
+      conversation,
+      currentUserId,
+    );
     const message = await this.getOwnedMessage(conversation.id, messageHash);
 
     if (message.deleted_at)
@@ -411,6 +421,11 @@ export class MessagesService {
   ): Promise<MessageResponseDto> {
     const conversation = await this.conversationsService.assertMembership(
       conversationHash,
+      currentUserId,
+    );
+    // sec-oms-11b: a pending requester adds no content
+    this.conversationsService.assertNotPendingRequester(
+      conversation,
       currentUserId,
     );
     const message = await this.getOwnedMessage(conversation.id, messageHash);
@@ -508,6 +523,11 @@ export class MessagesService {
       conversationHash,
       currentUserId,
     );
+    // sec-oms-11b: a pending requester adds no content
+    this.conversationsService.assertNotPendingRequester(
+      conversation,
+      currentUserId,
+    );
     const message = await this.getOwnedMessage(conversation.id, messageHash);
 
     if (message.sender_id !== currentUserId)
@@ -594,6 +614,11 @@ export class MessagesService {
         currentUserId,
       ),
     ]);
+    // sec-oms-11b: a pending requester adds no content
+    this.conversationsService.assertNotPendingRequester(
+      targetConversation,
+      currentUserId,
+    );
 
     const source = await this.getOwnedMessage(
       sourceConversation.id,

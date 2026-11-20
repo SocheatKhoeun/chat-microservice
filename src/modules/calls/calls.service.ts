@@ -107,6 +107,11 @@ export class CallsService {
       conversationHash,
       currentUserId,
     );
+    // sec-oms-11b: a pending requester adds no content
+    this.conversationsService.assertNotPendingRequester(
+      conversation,
+      currentUserId,
+    );
 
     const memberIds = new Set(
       conversation.members
