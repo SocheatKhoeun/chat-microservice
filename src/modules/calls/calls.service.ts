@@ -107,6 +107,7 @@ export class CallsService {
       conversationHash,
       currentUserId,
     );
+    this.conversationsService.assertNotPendingRequester(conversation, currentUserId); // sec-oms-11b
 
     const memberIds = new Set(
       conversation.members

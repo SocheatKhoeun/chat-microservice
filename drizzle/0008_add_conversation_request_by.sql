@@ -1,0 +1,1 @@
+ALTER TABLE `conversations` ADD `request_by` varchar(255);

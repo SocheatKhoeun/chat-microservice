@@ -16,6 +16,8 @@ export const conversations = mysqlTable('conversations', {
   avatar_url: varchar('avatar_url', { length: 255 }),
   created_by: varchar('created_by', { length: 255 }).references(() => users.id),
   direct_key: varchar('direct_key', { length: 255 }).unique(),
+  // sec-oms-11b: pending chat request: this requester may add no content until the trusted client accepts
+  request_by: varchar('request_by', { length: 255 }),
   created_at: timestamp('created_at').defaultNow().notNull(),
   updated_at: timestamp('updated_at').defaultNow().onUpdateNow().notNull(),
 });

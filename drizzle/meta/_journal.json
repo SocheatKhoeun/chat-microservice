@@ -57,6 +57,13 @@
       "when": 1794282638774,
       "tag": "0007_add_group_topics",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "5",
+      "when": 1795193621432,
+      "tag": "0008_add_conversation_request_by",
+      "breakpoints": true
     }
   ]
 }
