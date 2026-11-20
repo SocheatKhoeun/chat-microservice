@@ -100,5 +100,11 @@
     ],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node"
+  },
+  "pnpm": {
+    "overrides": {
+      "handlebars@<4.7.10": "^4.7.10",
+      "proxy-addr@<2.0.8": "^2.0.8"
+    }
   }
 }
