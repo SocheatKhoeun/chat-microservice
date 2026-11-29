@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Changed
+- One migration track: Prisma (CEO decision 3, 2026-11-29). Before this change, the live chat databases (localhost and
+  the vox UAT host) were checked: both have the same 18 `_prisma_migrations` rows, no Drizzle journal, and the same
+  235 columns, indexes and foreign keys. `prisma/schema.prisma` now names what those migrations made
+  (`messages.pinner` is `onDelete: Restrict` as in `20260826060000_add_message_pin`, and the
+  `conversation_members` list index keeps its migration name), so `prisma migrate diff` from the database to the
+  schema reports no difference. There is no new migration and no database change.
+- `pnpm db:migrate` is `prisma migrate deploy`, `pnpm db:status` is `prisma migrate status`, and `pnpm db:generate <name>`
+  is `prisma migrate dev --create-only`. The old `db:migrate` ran `drizzle-kit migrate`, which could re-apply the old
+  DDL to a Prisma-made database.
+
+### Removed
+- The Drizzle mirror: `db/`, `drizzle/`, `drizzle.config.ts` and the `drizzle-orm`, `drizzle-kit` and `mysql2`
+  packages. No code imported them.
+
 ### Added
 - `src/modules/topics/` (`TopicsModule`) — topics in group conversations, like Telegram forum topics
   (`docs/GROUP_TOPICS.md`; QA/UAT plan `docs/GROUP_TOPICS_QA_UAT_TEST_PLAN.md`; mobile reference
