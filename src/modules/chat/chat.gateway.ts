@@ -23,7 +23,8 @@ import {
 } from '../../common/services/chat-events/chat-events.service';
 import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
-import type { AccessTokenPayload } from '../auth/login/login.model';
+import { verifyChatToken } from '../../common/utils/chat-token.util';
+import { SessionCheckService } from '../../common/services/session-check/session-check.service';
 import { ConversationsService } from '../conversations/conversations.service';
 import { MessagesService } from '../messages/messages.service';
 import { CallsService } from '../calls/calls.service';
@@ -82,6 +83,7 @@ export class ChatGateway
     private readonly conversationsService: ConversationsService,
     private readonly callsService: CallsService,
     private readonly chatEventsService: ChatEventsService,
+    private readonly sessionCheck: SessionCheckService,
   ) {}
 
   afterInit(server: Server) {
@@ -98,10 +100,7 @@ export class ChatGateway
       if (!token) throw new Error('missing token');
 
       const secret = await this.settingService.getSecret();
-      const payload = await this.jwtService.verifyAsync<AccessTokenPayload>(
-        token,
-        { secret },
-      );
+      const payload = await verifyChatToken(this.jwtService, token, secret);
 
       const user = await this.prismaService.users.findUnique({
         where: { id: payload.sub },
@@ -109,6 +108,28 @@ export class ChatGateway
 
       if (!user || user.oauth_client_id !== payload.client_id)
         throw new Error('invalid token');
+
+      // P1b: the OMS session must still be active (checked on every handshake, so on every reconnect too)
+      const session = await this.sessionCheck.check(user.id, payload.sid);
+      if (session !== 'active') {
+        this.logger.warn(
+          JSON.stringify({
+            event: 'chat.socket.refused',
+            reason: session,
+            user: user.id,
+          }),
+        );
+        const unavailable =
+          session === 'unavailable' || session === 'not_configured';
+        client.emit('exception', {
+          code: unavailable ? 'SESSION_CHECK_UNAVAILABLE' : 'SESSION_ENDED',
+          message: unavailable
+            ? 'Chat cannot confirm your session now. Please try again.||ជជែកមិនអាចបញ្ជាក់វគ្គរបស់អ្នកបានទេ។ សូមព្យាយាមម្ដងទៀត។'
+            : 'Your session has ended. Please sign in again.||វគ្គរបស់អ្នកបានបញ្ចប់។ សូមចូលម្ដងទៀត។',
+        });
+        client.disconnect(true);
+        return;
+      }
 
       client.data.user = user;
       await client.join(userRoom(user.id));

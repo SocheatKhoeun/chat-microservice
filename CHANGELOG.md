@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Security
+- Chat tokens come only from the OMS api (CEO decision 1, 2026-11-29). Every access token is signed and checked with
+  issuer `moi-chat`, audience `moi-chat-client`, HS256 only, and an `exp`; a token without them (one signed before
+  this change) is refused, so clients log in again. Token life is capped at `CHAT_TOKEN_MAX_TTL_SEC` (default 900 s).
+- The login body may carry `sid`, the api's opaque hash of the OMS session. On every socket handshake (so on every
+  reconnect) chat asks the api `POST CHAT_SESSION_CHECK_URL {user_id, sid}` with `Bearer CHAT_SESSION_CHECK_SECRET`
+  and refuses the socket (`SESSION_ENDED`) when the session was logged out or the officer's organization is disabled.
+  It fails closed (`SESSION_CHECK_UNAVAILABLE`) on a timeout, an error or no configuration. `CHAT_SESSION_CHECK=off`
+  skips it outside production only (localhost). A socket that is already connected is not cut on logout.
+
 ### Changed
 - One migration track: Prisma (CEO decision 3, 2026-11-29). Before this change, the live chat databases (localhost and
   the vox UAT host) were checked: both have the same 18 `_prisma_migrations` rows, no Drizzle journal, and the same
