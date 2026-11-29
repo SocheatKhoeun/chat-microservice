@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { Client as MinioClient } from 'minio';
 import { attachment_type } from '../../../generated/prisma/enums';
-import { SettingService } from '../../core/services/setting/setting.service';
+import {
+  SettingService,
+  notConfigured,
+} from '../../core/services/setting/setting.service';
 import { UploadedAttachmentDto } from './attachments.model';
 
 @Injectable()
@@ -16,18 +19,8 @@ export class AttachmentsService {
   private async initS3() {
     if (this.initialized) return;
 
+    // getS3Settings() answers 503 STORAGE_NOT_CONFIGURED when a required key is missing
     const settings = await this.settingService.getS3Settings();
-
-    if (
-      !settings.s3Endpoint ||
-      !settings.s3AccessKey ||
-      !settings.s3SecretKey ||
-      !settings.s3BucketName
-    ) {
-      throw new InternalServerErrorException(
-        'File storage is not configured!||ការផ្ទុកឯកសារមិនត្រូវបានកំណត់រចនាសម្ព័ន្ធទេ!',
-      );
-    }
 
     this.bucketName = settings.s3BucketName;
 
@@ -49,17 +42,21 @@ export class AttachmentsService {
   ): Promise<UploadedAttachmentDto> {
     await this.initS3();
 
+    let exists: boolean;
     try {
-      const exists = await this.s3Client.bucketExists(this.bucketName);
-      if (!exists) {
-        throw new InternalServerErrorException('S3 bucket does not exist');
-      }
+      exists = await this.s3Client.bucketExists(this.bucketName);
     } catch (error) {
       console.log(error);
-      throw new InternalServerErrorException(
+      throw notConfigured(
+        'STORAGE_UNAVAILABLE',
         'Error accessing S3 bucket!||កំហុសក្នុងការចូលប្រើ S3 bucket!',
       );
     }
+    if (!exists)
+      throw notConfigured(
+        'STORAGE_BUCKET_MISSING',
+        'The file storage bucket does not exist!||មិនមាន bucket សម្រាប់ផ្ទុកឯកសារទេ!',
+      );
 
     const extension = originalName.includes('.')
       ? originalName.split('.').pop()
@@ -69,9 +66,15 @@ export class AttachmentsService {
     const path = `/${folder}/${randomUUID()}${extension ? `.${extension}` : ''}`;
 
     try {
-      await this.s3Client.putObject(this.bucketName, path, buffer, buffer.length, {
-        'Content-Type': mimeType,
-      });
+      await this.s3Client.putObject(
+        this.bucketName,
+        path,
+        buffer,
+        buffer.length,
+        {
+          'Content-Type': mimeType,
+        },
+      );
     } catch (error) {
       console.log(error);
       throw new InternalServerErrorException(

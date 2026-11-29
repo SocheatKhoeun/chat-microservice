@@ -11,6 +11,7 @@ import { AttachmentsModule } from './modules/attachments/attachments.module';
 import { BlocksModule } from './modules/blocks/blocks.module';
 import { FoldersModule } from './modules/folders/folders.module';
 import { TopicsModule } from './modules/topics/topics.module';
+import { HealthModule } from './modules/health/health.module';
 import { RequestLogMiddleware } from './common/middleware/request-log.middleware';
 
 @Module({
@@ -25,6 +26,7 @@ import { RequestLogMiddleware } from './common/middleware/request-log.middleware
     BlocksModule,
     FoldersModule,
     TopicsModule,
+    HealthModule,
   ],
   controllers: [AppController],
   providers: [AppService],
