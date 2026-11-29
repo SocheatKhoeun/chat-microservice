@@ -1,10 +1,19 @@
-import { HttpException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  HttpException,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { AttachmentsService } from './attachments.service';
 import {
   uploadProofKey,
   verifyUploadPath,
 } from '../../common/utils/upload-proof.util';
 import { SettingService } from '../../core/services/setting/setting.service';
+import {
+  ScanUnavailableError,
+  UploadScanner,
+} from '../../common/security/clamd-scan';
 
 const bucketExists = jest.fn();
 const putObject = jest.fn<
@@ -26,11 +35,18 @@ const S3 = {
   s3Port: 3214,
   s3UseSsl: false,
 };
-const make = () =>
-  new AttachmentsService({
+const clean: UploadScanner = {
+  scan: () => Promise.resolve({ verdict: 'clean' }),
+};
+const make = (scanner: UploadScanner | null = clean) => {
+  const svc = new AttachmentsService({
     getS3Settings: jest.fn().mockResolvedValue(S3),
     getSecret: jest.fn().mockResolvedValue('test-secret'),
   } as unknown as SettingService);
+  svc.scanner = scanner;
+  svc.unscannedAllowed = false;
+  return svc;
+};
 const code = async (p: Promise<unknown>) => {
   const e = (await p.catch((x: unknown) => x)) as ServiceUnavailableException;
   expect(e).toBeInstanceOf(ServiceUnavailableException);
@@ -64,6 +80,7 @@ describe('AttachmentsService storage errors', () => {
           new ServiceUnavailableException({ code: 'STORAGE_NOT_CONFIGURED' }),
         ),
     } as unknown as SettingService);
+    s.scanner = clean;
     expect(await code(s.upload(PNG, 'a.png', 'image/png', 'user-a'))).toBe(
       'STORAGE_NOT_CONFIGURED',
     );
@@ -165,5 +182,140 @@ describe('AttachmentsService allowlist (checked before storage)', () => {
     expect(putObject.mock.calls[0][4]['Content-Disposition']).toMatch(
       /^attachment;/,
     );
+  });
+});
+
+describe('AttachmentsService virus scan (P0d)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    bucketExists.mockResolvedValue(true);
+    putObject.mockResolvedValue({});
+  });
+  const reply = async (p: Promise<unknown>) => {
+    const e = (await p.catch((x: unknown) => x)) as HttpException;
+    expect(e).toBeInstanceOf(HttpException);
+    return {
+      status: e.getStatus(),
+      ...(e.getResponse() as { code: string; message: string }),
+    };
+  };
+  const auditLines = (spy: jest.SpyInstance<void, [unknown, ...unknown[]]>) =>
+    spy.mock.calls.map(
+      ([line]) => JSON.parse(String(line)) as Record<string, unknown>,
+    );
+
+  it('no scanner and unscanned not allowed: 503 SCAN_NOT_CONFIGURED, nothing stored (fail closed)', async () => {
+    const r = await reply(make(null).upload(PNG, 'a.png', 'image/png', 'u1'));
+    expect(r).toMatchObject({ status: 503, code: 'SCAN_NOT_CONFIGURED' });
+    expect(bucketExists).not.toHaveBeenCalled();
+    expect(putObject).not.toHaveBeenCalled();
+  });
+
+  it('no scanner but CHAT_UPLOAD_ALLOW_UNSCANNED (dev): stored', async () => {
+    const svc = make(null);
+    svc.unscannedAllowed = true;
+    await expect(
+      svc.upload(PNG, 'a.png', 'image/png', 'u1'),
+    ).resolves.toBeDefined();
+    expect(putObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('clean: scanned once with the exact bytes, then stored', async () => {
+    const scan = jest.fn<ReturnType<UploadScanner['scan']>, [Buffer]>(() =>
+      Promise.resolve({ verdict: 'clean' }),
+    );
+    await make({ scan }).upload(PNG, 'a.png', 'image/png', 'u1');
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(scan.mock.calls[0][0].equals(PNG)).toBe(true);
+    expect(putObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('infected: 422 FILE_REJECTED with a generic km+en message, never stored, audited with hash + signature + engine', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const r = await reply(
+      make({
+        scan: () =>
+          Promise.resolve({
+            verdict: 'infected',
+            signature: 'Eicar-Test-Signature',
+          }),
+        version: () => Promise.resolve('ClamAV 1.5.4/28191'),
+      }).upload(PNG, 'secret-name.png', 'image/png', 'u1'),
+    );
+    expect(r).toMatchObject({ status: 422, code: 'FILE_REJECTED' });
+    expect(r.message).not.toContain('Eicar');
+    expect(r.message).toContain('||');
+    expect(putObject).not.toHaveBeenCalled();
+    expect(bucketExists).not.toHaveBeenCalled();
+    const [line] = auditLines(warn);
+    expect(line).toEqual({
+      event: 'chat.upload.rejected',
+      reason: 'virus_detected',
+      user: 'u1',
+      sha256: createHash('sha256').update(PNG).digest('hex'),
+      size: PNG.length,
+      type: 'image/png',
+      signature: 'Eicar-Test-Signature',
+      scanner: 'ClamAV 1.5.4/28191',
+    });
+    expect(JSON.stringify(line)).not.toContain('secret-name');
+    warn.mockRestore();
+  });
+
+  it('infected with no readable engine version: still 422, scanner null in the audit', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    await reply(
+      make({
+        scan: () => Promise.resolve({ verdict: 'infected', signature: 'X' }),
+        version: () => Promise.reject(new Error('down')),
+      }).upload(PNG, 'a.png', 'image/png', 'u1'),
+    );
+    expect(auditLines(warn)[0]).toMatchObject({ scanner: null });
+    warn.mockRestore();
+  });
+
+  it('over the scanner limit: 422 FILE_TOO_LARGE_TO_SCAN, never stored, audited', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const r = await reply(
+      make({
+        scan: () => Promise.resolve({ verdict: 'limit_exceeded' }),
+      }).upload(PNG, 'a.png', 'image/png', 'u1'),
+    );
+    expect(r).toMatchObject({ status: 422, code: 'FILE_TOO_LARGE_TO_SCAN' });
+    expect(putObject).not.toHaveBeenCalled();
+    expect(auditLines(warn)[0]).toMatchObject({
+      reason: 'scan_limit_exceeded',
+    });
+    warn.mockRestore();
+  });
+
+  it('scanner down: 503 SCAN_UNAVAILABLE, never stored unscanned', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const r = await reply(
+      make({
+        scan: () =>
+          Promise.reject(new ScanUnavailableError('clamd: ECONNREFUSED')),
+      }).upload(PNG, 'a.png', 'image/png', 'u1'),
+    );
+    expect(r).toMatchObject({ status: 503, code: 'SCAN_UNAVAILABLE' });
+    expect(putObject).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('a refused type is 415 before any scan', async () => {
+    const scan = jest.fn();
+    const r = await reply(
+      make({ scan }).upload(Buffer.from('MZ fake exe'), 'x.exe', 'x', 'u1'),
+    );
+    expect(r.status).toBe(415);
+    expect(scan).not.toHaveBeenCalled();
   });
 });
