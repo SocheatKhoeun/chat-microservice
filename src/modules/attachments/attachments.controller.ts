@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Controller,
   Post,
+  Req,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -47,6 +48,7 @@ export class AttachmentsController {
     }),
   )
   async upload(
+    @Req() req: { user: { id: string } },
     @UploadedFile() file?: Express.Multer.File,
   ): Promise<UploadedAttachmentDto> {
     if (!file)
@@ -58,6 +60,7 @@ export class AttachmentsController {
       file.buffer,
       file.originalname,
       file.mimetype,
+      req.user.id,
     );
   }
 }

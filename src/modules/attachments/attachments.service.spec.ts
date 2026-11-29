@@ -1,5 +1,9 @@
 import { HttpException, ServiceUnavailableException } from '@nestjs/common';
 import { AttachmentsService } from './attachments.service';
+import {
+  uploadProofKey,
+  verifyUploadPath,
+} from '../../common/utils/upload-proof.util';
 import { SettingService } from '../../core/services/setting/setting.service';
 
 const bucketExists = jest.fn();
@@ -25,6 +29,7 @@ const S3 = {
 const make = () =>
   new AttachmentsService({
     getS3Settings: jest.fn().mockResolvedValue(S3),
+    getSecret: jest.fn().mockResolvedValue('test-secret'),
   } as unknown as SettingService);
 const code = async (p: Promise<unknown>) => {
   const e = (await p.catch((x: unknown) => x)) as ServiceUnavailableException;
@@ -37,7 +42,7 @@ describe('AttachmentsService storage errors', () => {
 
   it('a missing bucket is 503 STORAGE_BUCKET_MISSING, not 500', async () => {
     bucketExists.mockResolvedValue(false);
-    expect(await code(make().upload(PNG, 'a.png', 'image/png'))).toBe(
+    expect(await code(make().upload(PNG, 'a.png', 'image/png', 'user-a'))).toBe(
       'STORAGE_BUCKET_MISSING',
     );
     expect(putObject).not.toHaveBeenCalled();
@@ -46,7 +51,7 @@ describe('AttachmentsService storage errors', () => {
   it('an unreachable store is 503 STORAGE_UNAVAILABLE', async () => {
     bucketExists.mockRejectedValue(new Error('connect ECONNREFUSED'));
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
-    expect(await code(make().upload(PNG, 'a.png', 'image/png'))).toBe(
+    expect(await code(make().upload(PNG, 'a.png', 'image/png', 'user-a'))).toBe(
       'STORAGE_UNAVAILABLE',
     );
   });
@@ -59,7 +64,7 @@ describe('AttachmentsService storage errors', () => {
           new ServiceUnavailableException({ code: 'STORAGE_NOT_CONFIGURED' }),
         ),
     } as unknown as SettingService);
-    expect(await code(s.upload(PNG, 'a.png', 'image/png'))).toBe(
+    expect(await code(s.upload(PNG, 'a.png', 'image/png', 'user-a'))).toBe(
       'STORAGE_NOT_CONFIGURED',
     );
   });
@@ -68,7 +73,7 @@ describe('AttachmentsService storage errors', () => {
     bucketExists.mockResolvedValue(true);
     putObject.mockResolvedValue({});
     await expect(
-      make().upload(PNG, 'a.png', 'image/png'),
+      make().upload(PNG, 'a.png', 'image/png', 'user-a'),
     ).resolves.toBeDefined();
     expect(putObject).toHaveBeenCalledTimes(1);
   });
@@ -76,9 +81,21 @@ describe('AttachmentsService storage errors', () => {
   it("stores the sniffed type, our extension and a Content-Disposition, never the client's", async () => {
     bucketExists.mockResolvedValue(true);
     putObject.mockResolvedValue({});
-    const r = await make().upload(PNG, 'cat.html', 'text/html');
+    const r = await make().upload(PNG, 'cat.html', 'text/html', 'user-a');
     expect(r.file_type).toBe('image');
-    expect(r.file_url).toMatch(/^\/images\/[0-9a-f-]{36}\.png$/);
+    expect(r.file_url).toMatch(
+      /^\/images\/[0-9a-z]+-[0-9a-f]{32}-[A-Za-z0-9_-]{22}\.png$/,
+    );
+    // the path proves who uploaded it (P0c)
+    const key = uploadProofKey('test-secret');
+    expect(verifyUploadPath(key, 'user-a', r.file_url)).toMatchObject({
+      ok: true,
+      fileType: 'image',
+    });
+    expect(verifyUploadPath(key, 'user-b', r.file_url)).toMatchObject({
+      ok: false,
+      code: 'ATTACHMENT_NOT_YOURS',
+    });
     const meta = putObject.mock.calls[0][4];
     expect(meta['Content-Type']).toBe('image/png');
     expect(meta['Content-Disposition']).toMatch(/^inline; filename="cat\.png"/);
@@ -117,7 +134,7 @@ describe('AttachmentsService allowlist (checked before storage)', () => {
   ])(
     '%s -> 415 FILE_TYPE_NOT_ALLOWED, nothing stored',
     async (_n, buf, name, mime) => {
-      expect(await status(make().upload(buf, name, mime))).toEqual([
+      expect(await status(make().upload(buf, name, mime, 'user-a'))).toEqual([
         415,
         'FILE_TYPE_NOT_ALLOWED',
       ]);
@@ -128,7 +145,9 @@ describe('AttachmentsService allowlist (checked before storage)', () => {
 
   it('an empty file -> 400 FILE_EMPTY', async () => {
     expect(
-      await status(make().upload(Buffer.alloc(0), 'a.png', 'image/png')),
+      await status(
+        make().upload(Buffer.alloc(0), 'a.png', 'image/png', 'user-a'),
+      ),
     ).toEqual([400, 'FILE_EMPTY']);
   });
 
@@ -139,6 +158,7 @@ describe('AttachmentsService allowlist (checked before storage)', () => {
       Buffer.from('%PDF-1.7\n%%EOF'),
       'r.pdf',
       'image/png',
+      'user-a',
     );
     expect(r).toMatchObject({ file_type: 'file' });
     expect(r.file_url).toMatch(/^\/files\/.*\.pdf$/);

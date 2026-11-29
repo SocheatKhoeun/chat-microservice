@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   Injectable,
@@ -6,13 +5,16 @@ import {
   UnsupportedMediaTypeException,
 } from '@nestjs/common';
 import { Client as MinioClient } from 'minio';
-import { attachment_type } from '../../../generated/prisma/enums';
 import {
   SettingService,
   notConfigured,
 } from '../../core/services/setting/setting.service';
 import { UploadedAttachmentDto } from './attachments.model';
 import { contentDisposition, refineMediaKind, sniffFile } from './file-sniff';
+import {
+  signUploadPath,
+  uploadProofKey,
+} from '../../common/utils/upload-proof.util';
 
 @Injectable()
 export class AttachmentsService {
@@ -45,6 +47,7 @@ export class AttachmentsService {
     buffer: Buffer,
     originalName: string,
     mimeType: string,
+    uploaderId: string,
   ): Promise<UploadedAttachmentDto> {
     // Allowlist on the bytes first: a refused file never reaches storage, and nothing the client
     // says (name, Content-Type) decides what is allowed or how it is served.
@@ -82,9 +85,10 @@ export class AttachmentsService {
         'The file storage bucket does not exist!||មិនមាន bucket សម្រាប់ផ្ទុកឯកសារទេ!',
       );
 
+    // P0c: the path is the upload's proof (uploader, expiry, type); a message can use it only once, by this user
     const fileType = type.kind;
-    const folder = this.folderFor(fileType);
-    const path = `/${folder}/${randomUUID()}.${type.ext}`;
+    const key = uploadProofKey(await this.settingService.getSecret());
+    const path = signUploadPath(key, uploaderId, fileType, type.ext);
 
     try {
       await this.s3Client.putObject(
@@ -108,18 +112,5 @@ export class AttachmentsService {
       file_url: path,
       file_type: fileType,
     });
-  }
-
-  private folderFor(fileType: attachment_type): string {
-    switch (fileType) {
-      case attachment_type.image:
-        return 'images';
-      case attachment_type.video:
-        return 'video';
-      case attachment_type.audio:
-        return 'audio';
-      default:
-        return 'files';
-    }
   }
 }

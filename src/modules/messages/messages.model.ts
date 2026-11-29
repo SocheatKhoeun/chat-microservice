@@ -26,7 +26,7 @@ import { decryptMessageContent } from '../../common/utils/message-crypto.util';
 export class AttachmentInputDto {
   @ApiProperty({
     description:
-      'URL of the already-uploaded file (this API stores metadata, not the file itself).',
+      'The `file_url` returned by POST v1/attachments/upload, by the same user, within 24 h, used once.',
     maxLength: 255,
   })
   @IsString()
@@ -34,9 +34,14 @@ export class AttachmentInputDto {
   @MaxLength(255)
   file_url!: string;
 
-  @ApiProperty({ enum: attachment_type })
+  @ApiPropertyOptional({
+    enum: attachment_type,
+    description:
+      'Ignored: the server takes the type from its own upload record (the signed file_url).',
+  })
+  @IsOptional()
   @IsEnum(attachment_type)
-  file_type!: attachment_type;
+  file_type?: attachment_type;
 }
 
 export class MessageAttachmentDto implements Pick<
