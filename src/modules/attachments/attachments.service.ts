@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+  UnsupportedMediaTypeException,
+} from '@nestjs/common';
 import { Client as MinioClient } from 'minio';
 import { attachment_type } from '../../../generated/prisma/enums';
 import {
@@ -7,6 +12,7 @@ import {
   notConfigured,
 } from '../../core/services/setting/setting.service';
 import { UploadedAttachmentDto } from './attachments.model';
+import { contentDisposition, refineMediaKind, sniffFile } from './file-sniff';
 
 @Injectable()
 export class AttachmentsService {
@@ -40,6 +46,24 @@ export class AttachmentsService {
     originalName: string,
     mimeType: string,
   ): Promise<UploadedAttachmentDto> {
+    // Allowlist on the bytes first: a refused file never reaches storage, and nothing the client
+    // says (name, Content-Type) decides what is allowed or how it is served.
+    if (!buffer?.length)
+      throw new BadRequestException({
+        statusCode: 400,
+        code: 'FILE_EMPTY',
+        message: 'The file is empty!||ឯកសារទទេ!',
+      });
+    const sniffed = sniffFile(buffer);
+    if (!sniffed)
+      throw new UnsupportedMediaTypeException({
+        statusCode: 415,
+        code: 'FILE_TYPE_NOT_ALLOWED',
+        message:
+          'This file type is not allowed. Send an image, PDF, Office document, audio or video.||មិនអនុញ្ញាតប្រភេទឯកសារនេះទេ។ សូមផ្ញើរូបភាព PDF ឯកសារ Office សំឡេង ឬវីដេអូ។',
+      });
+    const type = refineMediaKind(sniffed, mimeType);
+
     await this.initS3();
 
     let exists: boolean;
@@ -58,12 +82,9 @@ export class AttachmentsService {
         'The file storage bucket does not exist!||មិនមាន bucket សម្រាប់ផ្ទុកឯកសារទេ!',
       );
 
-    const extension = originalName.includes('.')
-      ? originalName.split('.').pop()
-      : undefined;
-    const fileType = this.detectType(mimeType);
+    const fileType = type.kind;
     const folder = this.folderFor(fileType);
-    const path = `/${folder}/${randomUUID()}${extension ? `.${extension}` : ''}`;
+    const path = `/${folder}/${randomUUID()}.${type.ext}`;
 
     try {
       await this.s3Client.putObject(
@@ -72,7 +93,8 @@ export class AttachmentsService {
         buffer,
         buffer.length,
         {
-          'Content-Type': mimeType,
+          'Content-Type': type.mime,
+          'Content-Disposition': contentDisposition(type, originalName),
         },
       );
     } catch (error) {
@@ -86,13 +108,6 @@ export class AttachmentsService {
       file_url: path,
       file_type: fileType,
     });
-  }
-
-  private detectType(mimeType: string): attachment_type {
-    if (mimeType.startsWith('image/')) return attachment_type.image;
-    if (mimeType.startsWith('video/')) return attachment_type.video;
-    if (mimeType.startsWith('audio/')) return attachment_type.audio;
-    return attachment_type.file;
   }
 
   private folderFor(fileType: attachment_type): string {
