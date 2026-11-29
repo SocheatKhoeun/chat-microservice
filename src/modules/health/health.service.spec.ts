@@ -20,7 +20,7 @@ describe('HealthService', () => {
   });
 
   it('is ok with db up, a latency, the version and the commit', async () => {
-    process.env.GIT_SHA = '582fba2aabbccddeeff00112233445566778899aa';
+    process.env.GIT_SHA = '582fba2aabbccddeeff00112233445566778899';
     const r = await make(jest.fn().mockResolvedValue([{ 1: 1 }])).check(now);
     expect(r).toMatchObject({
       status: 'ok',
