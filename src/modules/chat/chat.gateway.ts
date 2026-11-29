@@ -10,7 +10,7 @@ import {
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
-import type { Server, Socket } from 'socket.io';
+import type { Namespace, Server, Socket } from 'socket.io';
 import type { users } from '../../../generated/prisma/client';
 import {
   DtoValidationError,
@@ -20,11 +20,15 @@ import {
   ChatEventsService,
   conversationRoom,
   userRoom,
+  SESSION_ENDED_EVENT,
 } from '../../common/services/chat-events/chat-events.service';
 import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
 import { verifyChatToken } from '../../common/utils/chat-token.util';
-import { SessionCheckService } from '../../common/services/session-check/session-check.service';
+import {
+  SessionCheckService,
+  sessionRecheckSeconds,
+} from '../../common/services/session-check/session-check.service';
 import { ConversationsService } from '../conversations/conversations.service';
 import { MessagesService } from '../messages/messages.service';
 import { CallsService } from '../calls/calls.service';
@@ -43,6 +47,8 @@ import {
 
 interface SocketData {
   user?: users;
+  /** P1b: the OMS session reference of the token (revoke push and re-check match on it). */
+  sid?: string;
   authenticated?: Promise<void>;
   typingIn?: Set<string>;
 }
@@ -88,6 +94,58 @@ export class ChatGateway
 
   afterInit(server: Server) {
     this.chatEventsService.setServer(server);
+    // P1b2 backstop: a socket whose OMS session ended without a revoke push (api down at logout, a disabled
+    // organization) still closes within one re-check interval
+    const sec = sessionRecheckSeconds();
+    if (sec > 0 && this.sessionCheck.config) {
+      this.recheckTimer = setInterval(() => {
+        void this.recheckSockets(server);
+      }, sec * 1000);
+      this.recheckTimer.unref();
+    }
+  }
+
+  onModuleDestroy() {
+    if (this.recheckTimer) clearInterval(this.recheckTimer);
+  }
+
+  private recheckTimer: NodeJS.Timeout | null = null;
+  private rechecking = false;
+
+  /**
+   * P1b2: re-asks the api for each socket on THIS instance (8 at a time). Only an answer of "revoked" closes a
+   * socket; an api that is down keeps open sockets open (they were checked at their handshake, and a short api
+   * outage must not drop every user).
+   */
+  async recheckSockets(server: Server): Promise<number> {
+    if (this.rechecking) return 0;
+    this.rechecking = true;
+    let ended = 0;
+    try {
+      // a namespaced gateway is handed its Namespace (typed Server by Nest): its local sockets are a Map
+      const local = (server as unknown as Namespace).sockets;
+      const sockets = [...local.values()] as AuthenticatedSocket[];
+      for (let i = 0; i < sockets.length; i += 8) {
+        await Promise.all(
+          sockets.slice(i, i + 8).map(async (s) => {
+            const user = s.data.user;
+            if (!user || !s.connected) return;
+            const r = await this.sessionCheck.check(user.id, s.data.sid);
+            if (r !== 'revoked' && r !== 'no_sid') return;
+            s.emit('exception', SESSION_ENDED_EVENT);
+            s.disconnect(true);
+            ended++;
+          }),
+        );
+      }
+    } finally {
+      this.rechecking = false;
+    }
+    if (ended)
+      this.logger.log(
+        JSON.stringify({ event: 'chat.socket.recheck_ended', ended }),
+      );
+    return ended;
   }
 
   handleConnection(client: AuthenticatedSocket) {
@@ -121,17 +179,22 @@ export class ChatGateway
         );
         const unavailable =
           session === 'unavailable' || session === 'not_configured';
-        client.emit('exception', {
-          code: unavailable ? 'SESSION_CHECK_UNAVAILABLE' : 'SESSION_ENDED',
-          message: unavailable
-            ? 'Chat cannot confirm your session now. Please try again.||ជជែកមិនអាចបញ្ជាក់វគ្គរបស់អ្នកបានទេ។ សូមព្យាយាមម្ដងទៀត។'
-            : 'Your session has ended. Please sign in again.||វគ្គរបស់អ្នកបានបញ្ចប់។ សូមចូលម្ដងទៀត។',
-        });
+        client.emit(
+          'exception',
+          unavailable
+            ? {
+                code: 'SESSION_CHECK_UNAVAILABLE',
+                message:
+                  'Chat cannot confirm your session now. Please try again.||ជជែកមិនអាចបញ្ជាក់វគ្គរបស់អ្នកបានទេ។ សូមព្យាយាមម្ដងទៀត។',
+              }
+            : SESSION_ENDED_EVENT,
+        );
         client.disconnect(true);
         return;
       }
 
       client.data.user = user;
+      client.data.sid = payload.sid;
       await client.join(userRoom(user.id));
       await this.markOnline(user.id);
       await this.sendPresenceSnapshot(client, user.id);

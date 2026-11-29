@@ -10,7 +10,12 @@
   reconnect) chat asks the api `POST CHAT_SESSION_CHECK_URL {user_id, sid}` with `Bearer CHAT_SESSION_CHECK_SECRET`
   and refuses the socket (`SESSION_ENDED`) when the session was logged out or the officer's organization is disabled.
   It fails closed (`SESSION_CHECK_UNAVAILABLE`) on a timeout, an error or no configuration. `CHAT_SESSION_CHECK=off`
-  skips it outside production only (localhost). A socket that is already connected is not cut on logout.
+  skips it outside production only (localhost).
+- An ended OMS session now closes its open sockets at once: the api calls `POST /api/v1/auth/sessions/revoke`
+  `{user_id, sid?}` (client credentials) at logout, QR disconnect and QR re-issue, and every socket of that session
+  (all of the user's when `sid` is left out) gets `SESSION_ENDED` and is closed. As a backstop, chat re-checks its
+  open sockets every `CHAT_SESSION_RECHECK_SEC` (default 120 s) and closes those the api reports ended; an api
+  outage keeps open sockets open.
 
 ### Changed
 - One migration track: Prisma (CEO decision 3, 2026-11-29). Before this change, the live chat databases (localhost and

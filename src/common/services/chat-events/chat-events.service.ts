@@ -5,6 +5,13 @@ export function conversationRoom(conversationHash: string): string {
   return `conversation:${conversationHash}`;
 }
 
+/** The socket exception every ended OMS session gets (handshake refusal, revoke push, re-check). */
+export const SESSION_ENDED_EVENT = {
+  code: 'SESSION_ENDED',
+  message:
+    'Your session has ended. Please sign in again.||វគ្គរបស់អ្នកបានបញ្ចប់។ សូមចូលម្ដងទៀត។',
+} as const;
+
 export function userRoom(userId: string): string {
   return `user:${userId}`;
 }
@@ -16,6 +23,36 @@ export class ChatEventsService {
 
   setServer(server: Server): void {
     this.server = server;
+  }
+
+  /**
+   * P1b2: close the sockets of an ended OMS session (every instance, through the adapter). Only sockets of this
+   * user signed in through `clientId`; with `sid`, only those whose token carried it. Each gets SESSION_ENDED first.
+   */
+  async endSessions(
+    userId: string,
+    clientId: number,
+    sid?: string,
+  ): Promise<number> {
+    if (!this.server) return 0;
+    const sockets = await this.server.in(userRoom(userId)).fetchSockets();
+    let ended = 0;
+    for (const s of sockets) {
+      const d = s.data as {
+        user?: { oauth_client_id?: number | null };
+        sid?: string;
+      };
+      if (d.user?.oauth_client_id !== clientId) continue;
+      if (sid && d.sid !== sid) continue;
+      s.emit('exception', SESSION_ENDED_EVENT);
+      s.disconnect(true);
+      ended++;
+    }
+    if (ended)
+      this.logger.log(
+        JSON.stringify({ event: 'chat.socket.revoked', user: userId, ended }),
+      );
+    return ended;
   }
 
   notifyUser(userId: string, event: string, payload: unknown): void {

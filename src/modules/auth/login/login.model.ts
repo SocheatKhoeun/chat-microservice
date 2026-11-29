@@ -24,6 +24,27 @@ export class LoginDto {
   sid?: string;
 }
 
+/** P1b2: the OMS api ends a session's sockets at once (logout, QR disconnect, re-issue). */
+export class RevokeSessionDto {
+  @ApiProperty({
+    description: "The user's id (the OMS officer id).",
+    maxLength: 255,
+  })
+  @IsString()
+  @MaxLength(255)
+  user_id!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'The ended OMS session reference. Omit to end every socket of this user for this client.',
+    pattern: '^[A-Za-z0-9_-]{16,128}$',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{16,128}$/)
+  sid?: string;
+}
+
 export class AccessTokenResponseDto {
   @ApiProperty({
     description: 'The JWT access token for the authenticated user.',

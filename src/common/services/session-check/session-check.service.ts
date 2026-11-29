@@ -48,6 +48,19 @@ export function sessionCheckSkipped(
   return off(env.CHAT_SESSION_CHECK) && env.NODE_ENV !== 'production';
 }
 
+/**
+ * P1b2: seconds between re-checks of open sockets (the backstop to the api's revoke push). Default 120,
+ * CHAT_SESSION_RECHECK_SEC within 30..3600; 0 or off turns it off outside production only.
+ */
+export function sessionRecheckSeconds(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = (env.CHAT_SESSION_RECHECK_SEC ?? '').trim();
+  if (off(raw)) return env.NODE_ENV === 'production' ? 120 : 0;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 30 && n <= 3600 ? n : 120;
+}
+
 @Injectable()
 export class SessionCheckService {
   private readonly logger = new Logger('ChatSessionCheck');
