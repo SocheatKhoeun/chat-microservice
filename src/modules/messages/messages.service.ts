@@ -648,13 +648,27 @@ export class MessagesService {
     }));
     const next =
       dto.mentions !== undefined
-        ? this.assertMentions(conversation, currentUserId, dto.content, dto.mentions)
+        ? this.assertMentions(
+            conversation,
+            currentUserId,
+            dto.content,
+            dto.mentions,
+          )
         : keptMentions(before, dto.content);
     const key = (m: MentionInput) => `${m.user_id}|${m.offset}|${m.length}`;
     const nextKeys = new Set(next.map(key));
     const beforeKeys = new Set(before.map(key));
     const dropIds = stored
-      .filter((m) => !nextKeys.has(key({ user_id: m.mentioned_user_id, offset: m.text_offset, length: m.text_length })))
+      .filter(
+        (m) =>
+          !nextKeys.has(
+            key({
+              user_id: m.mentioned_user_id,
+              offset: m.text_offset,
+              length: m.text_length,
+            }),
+          ),
+      )
       .map((m) => m.id);
     const added = next.filter((m) => !beforeKeys.has(key(m)));
     const beforeUsers = new Set(before.map((m) => m.user_id));
@@ -674,19 +688,19 @@ export class MessagesService {
         skipDuplicates: true,
       }),
       this.prismaService.messages.update({
-      where: { id: message.id },
-      data: {
-        ...encryptMessageContent(dto.content),
-        edited_at: new Date(),
-      },
-      include: {
-        replied_message: true,
-        attachments: true,
-        reactions: true,
-        reads: true,
-        deliveries: true,
-        mentions: true,
-      },
+        where: { id: message.id },
+        data: {
+          ...encryptMessageContent(dto.content),
+          edited_at: new Date(),
+        },
+        include: {
+          replied_message: true,
+          attachments: true,
+          reactions: true,
+          reads: true,
+          deliveries: true,
+          mentions: true,
+        },
       }),
     ]);
 

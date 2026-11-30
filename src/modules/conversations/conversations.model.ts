@@ -214,12 +214,14 @@ export class ConversationListItemDto implements Pick<
   unread_count: number;
 
   @ApiProperty({
-    description: 'Pb1: how many unread messages here mention you (the @ badge).',
+    description:
+      'Pb1: how many unread messages here mention you (the @ badge).',
   })
   unread_mention_count: number;
 
   @ApiProperty({
-    description: 'Pb1: "mute mentions too" is on (a mention does not wake this muted group).',
+    description:
+      'Pb1: "mute mentions too" is on (a mention does not wake this muted group).',
   })
   is_mentions_muted: boolean;
 

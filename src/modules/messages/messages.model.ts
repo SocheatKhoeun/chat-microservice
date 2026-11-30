@@ -130,19 +130,26 @@ export class MessageDeliveryDto implements Pick<
 
 /** Pb1: one mention in the message text (UTF-16 range of the typed "@Name"); checked by the server. */
 export class MentionInputDto {
-  @ApiProperty({ description: "The mentioned member's user id (a member of this group, not you)." })
+  @ApiProperty({
+    description:
+      "The mentioned member's user id (a member of this group, not you).",
+  })
   @IsString()
   @IsNotEmpty()
   @MaxLength(255)
   user_id!: string;
 
-  @ApiProperty({ description: 'Where the "@Name" starts in the text, in UTF-16 code units.' })
+  @ApiProperty({
+    description: 'Where the "@Name" starts in the text, in UTF-16 code units.',
+  })
   @IsInt()
   @Min(0)
   @Max(5000)
   offset!: number;
 
-  @ApiProperty({ description: 'How long the "@Name" is, in UTF-16 code units (2 to 256).' })
+  @ApiProperty({
+    description: 'How long the "@Name" is, in UTF-16 code units (2 to 256).',
+  })
   @IsInt()
   @Min(2)
   @Max(256)
@@ -399,14 +406,19 @@ export class MessageMentionDto {
   @ApiProperty({ description: 'The mentioned user.' })
   user_id: string;
 
-  @ApiProperty({ description: 'Start of the "@Name" in content (UTF-16 code units).' })
+  @ApiProperty({
+    description: 'Start of the "@Name" in content (UTF-16 code units).',
+  })
   offset: number;
 
   @ApiProperty({ description: 'Length of the "@Name" (UTF-16 code units).' })
   length: number;
 
   constructor(
-    m: Pick<message_mentions, 'mentioned_user_id' | 'text_offset' | 'text_length'>,
+    m: Pick<
+      message_mentions,
+      'mentioned_user_id' | 'text_offset' | 'text_length'
+    >,
   ) {
     this.user_id = m.mentioned_user_id;
     this.offset = m.text_offset;
@@ -509,7 +521,8 @@ export class MessageResponseDto implements Pick<
   deliveries: MessageDeliveryDto[];
 
   @ApiProperty({
-    description: 'Pb1: who this message mentions (ranges of content). Empty for a deleted message.',
+    description:
+      'Pb1: who this message mentions (ranges of content). Empty for a deleted message.',
     type: [MessageMentionDto],
   })
   mentions: MessageMentionDto[];
@@ -661,13 +674,22 @@ export class UnreadMentionDto {
   @ApiProperty({ description: 'Its internal id (oldest first).' })
   message_id: number;
 
-  @ApiPropertyOptional({ description: 'Its topic id; null = General.', type: Number, nullable: true })
+  @ApiPropertyOptional({
+    description: 'Its topic id; null = General.',
+    type: Number,
+    nullable: true,
+  })
   topic_id: number | null;
 
   @ApiProperty({ description: 'When it was sent.' })
   created_at: Date;
 
-  constructor(m: { hash: string | null; id: number; topic_id: number | null; created_at: Date }) {
+  constructor(m: {
+    hash: string | null;
+    id: number;
+    topic_id: number | null;
+    created_at: Date;
+  }) {
     this.message_hash = m.hash;
     this.message_id = m.id;
     this.topic_id = m.topic_id;
@@ -676,10 +698,16 @@ export class UnreadMentionDto {
 }
 
 export class UnreadMentionListDto {
-  @ApiProperty({ type: [UnreadMentionDto], description: 'Pb1: your unread mentions here, oldest first (at most 100), for "next @".' })
+  @ApiProperty({
+    type: [UnreadMentionDto],
+    description:
+      'Pb1: your unread mentions here, oldest first (at most 100), for "next @".',
+  })
   data: UnreadMentionDto[];
 
-  @ApiProperty({ description: 'How many unread mentions you have here in all.' })
+  @ApiProperty({
+    description: 'How many unread mentions you have here in all.',
+  })
   total: number;
 
   constructor(data: UnreadMentionDto[], total: number) {

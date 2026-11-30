@@ -37,8 +37,7 @@ export const MENTION_MESSAGES: Record<MentionErrorCode, string> = {
     'A mention must point at an "@name" inside the message text!||ការលើកឈ្មោះត្រូវតែចង្អុលទៅ "@ឈ្មោះ" ក្នុងអត្ថបទសារ!',
   MENTION_OVERLAP:
     'Two mentions cannot overlap!||ការលើកឈ្មោះពីរមិនអាចជាន់គ្នាបានទេ!',
-  MENTION_SELF:
-    'You cannot mention yourself!||អ្នកមិនអាចលើកឈ្មោះខ្លួនឯងបានទេ!',
+  MENTION_SELF: 'You cannot mention yourself!||អ្នកមិនអាចលើកឈ្មោះខ្លួនឯងបានទេ!',
   MENTION_NOT_MEMBER:
     'You can only mention members of this group!||អ្នកអាចលើកឈ្មោះបានតែសមាជិកក្រុមនេះប៉ុណ្ណោះ!',
 };
@@ -57,7 +56,8 @@ export function checkMentions(
 ): MentionCheck {
   if (!input || input.length === 0) return { ok: true, mentions: [] };
   if (!ctx.isGroup) return { ok: false, code: 'MENTION_NOT_GROUP' };
-  if (input.length > MAX_MENTIONS) return { ok: false, code: 'MENTION_TOO_MANY' };
+  if (input.length > MAX_MENTIONS)
+    return { ok: false, code: 'MENTION_TOO_MANY' };
   const text = ctx.content ?? '';
   const sorted = [...input].sort((a, b) => a.offset - b.offset);
   let end = 0;

@@ -88,7 +88,9 @@ export class MessagesController {
     return this.messagesService.listUnreadMentions(
       req.user.id,
       conversationHash,
-      typeof topicHash === 'string' && topicHash ? topicHash.slice(0, 64) : undefined,
+      typeof topicHash === 'string' && topicHash
+        ? topicHash.slice(0, 64)
+        : undefined,
     );
   }
 
