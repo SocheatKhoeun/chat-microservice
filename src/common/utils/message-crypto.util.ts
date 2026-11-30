@@ -1,5 +1,12 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import type { messages } from '../../../generated/prisma/client';
+import {
+  messageKeyId,
+  messageKeyring,
+  unwrapMessageKey,
+  wrapMessageKey,
+} from './message-keyring';
 
 type EncryptedMessage = Pick<messages, 'message_conent' | 'message_key'>;
 
@@ -28,19 +35,43 @@ export function encryptMessageContent(
   if (content == null) return { message_conent: null, message_key: null };
 
   const messageKey = randomBytes(32);
+  // P1c: the message key is stored wrapped by the off-DB keyring when one is configured
+  const keyring = messageKeyring();
 
   return {
     message_conent: encrypt(Buffer.from(content), messageKey),
-    message_key: messageKey.toString('base64'),
+    message_key: keyring
+      ? wrapMessageKey(messageKey, keyring)
+      : messageKey.toString('base64'),
   };
 }
+
+const warnedKeyIds = new Set<string>();
 
 export function decryptMessageContent(
   message: EncryptedMessage,
 ): string | null {
   if (message.message_conent == null || !message.message_key) return null;
 
-  const messageKey = Buffer.from(message.message_key, 'base64');
+  let messageKey: Buffer;
+  try {
+    messageKey = unwrapMessageKey(message.message_key, messageKeyring());
+  } catch (e) {
+    // P1c: a key id missing from the keyring (or a damaged wrapped key) hides that message's text instead of
+    // failing the whole list; logged once per key id, never a key value
+    const id = messageKeyId(message.message_key) ?? 'legacy';
+    if (!warnedKeyIds.has(id)) {
+      warnedKeyIds.add(id);
+      new Logger('MessageKeys').error(
+        JSON.stringify({
+          event: 'chat.message_key.unreadable',
+          keyId: id,
+          reason: e instanceof Error ? e.message : 'error',
+        }),
+      );
+    }
+    return null;
+  }
 
   return decrypt(message.message_conent, messageKey).toString();
 }

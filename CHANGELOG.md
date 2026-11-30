@@ -2,6 +2,60 @@
 
 ## [Unreleased]
 
+### Security
+- Chat tokens come only from the OMS api (CEO decision 1, 2026-11-29). Every access token is signed and checked with
+  issuer `moi-chat`, audience `moi-chat-client`, HS256 only, and an `exp`; a token without them (one signed before
+  this change) is refused, so clients log in again. Token life is capped at `CHAT_TOKEN_MAX_TTL_SEC` (default 900 s).
+- The login body may carry `sid`, the api's opaque hash of the OMS session. On every socket handshake (so on every
+  reconnect) chat asks the api `POST CHAT_SESSION_CHECK_URL {user_id, sid}` with `Bearer CHAT_SESSION_CHECK_SECRET`
+  and refuses the socket (`SESSION_ENDED`) when the session was logged out or the officer's organization is disabled.
+  It fails closed (`SESSION_CHECK_UNAVAILABLE`) on a timeout, an error or no configuration. `CHAT_SESSION_CHECK=off`
+  skips it outside production only (localhost).
+- An ended OMS session now closes its open sockets at once: the api calls `POST /api/v1/auth/sessions/revoke`
+  `{user_id, sid?}` (client credentials) at logout, QR disconnect and QR re-issue, and every socket of that session
+  (all of the user's when `sid` is left out) gets `SESSION_ENDED` and is closed. As a backstop, chat re-checks its
+  open sockets every `CHAT_SESSION_RECHECK_SEC` (default 120 s) and closes those the api reports ended; an api
+  outage keeps open sockets open.
+- Message keys are now wrapped by a key that is not in the database (CEO decision 2, 2026-11-29). Each message is
+  still encrypted with its own random AES-256-GCM key; that key is stored as `k1.<keyId>.<wrapped>` in the same
+  `message_key` column (no schema change), wrapped with the active key of the keyring file `CHAT_MESSAGE_KEYS_FILE`
+  (JSON, owner-only 0600/0400, absolute path; chat refuses to start on a bad file). A copy of the database alone no
+  longer opens messages. Old unwrapped rows still read; a row whose key id is not in the keyring shows no text and
+  is logged by key id only. `CHAT_MESSAGE_KEYS_REQUIRED=on` refuses to start without a keyring.
+- `pnpm keys <init|add|status|rewrap|retire>` (after a build): create the keyring, add or rotate a key, count rows
+  per key id, re-wrap old rows onto the active key (dry run unless `--apply`; only `message_key` changes, each row
+  guarded against a concurrent change) and retire a key. A retired key stays in the keyring as decrypt-only and can
+  never be made active again; the tool never deletes a key. Each key records when it was made, and chat warns at
+  boot (and `status` says `rotationDue`) once the active key is `CHAT_MESSAGE_KEY_ROTATE_DAYS` old (default 90, CEO
+  2026-11-30). Key values are never printed.
+
+- Stored files are encrypted too (CEO 2026-11-30, P1d). With a keyring and `CHAT_PUBLIC_URL` set, each upload gets
+  its own random key, wrapped by the active keyring key like a message key, and is stored as MCF1: AES-256-GCM in
+  64 KiB segments, written and read one segment at a time, so a big file is never decrypted whole in memory. The
+  bucket sees only ciphertext (`application/octet-stream`); the wrapped key, type, name and size ride in the object's
+  metadata (no schema change). `file_url` now points at chat's own `GET /api/v1/attachments/f/<ticket>/<path>`: the
+  ticket names the viewer and lasts 1-2 h (the same within an hour, so client caches keep working), and on every open
+  chat checks that the viewer uploaded it or is still a member of a conversation holding it in a message that is not
+  deleted. Range requests (video seeking) decrypt only the segments they need. Any refusal is the same 404; a key id
+  missing from the keyring is 503 `FILE_KEY_UNAVAILABLE`. Older plain objects are still served as stored. Chat has
+  no server-made thumbnails or previews; any later one must be written through the same sealed path. Without
+  `CHAT_PUBLIC_URL` nothing changes (bucket URLs, plain files).
+
+### Changed
+- One migration track: Prisma (CEO decision 3, 2026-11-29). Before this change, the live chat databases (localhost and
+  the vox UAT host) were checked: both have the same 18 `_prisma_migrations` rows, no Drizzle journal, and the same
+  235 columns, indexes and foreign keys. `prisma/schema.prisma` now names what those migrations made
+  (`messages.pinner` is `onDelete: Restrict` as in `20260826060000_add_message_pin`, and the
+  `conversation_members` list index keeps its migration name), so `prisma migrate diff` from the database to the
+  schema reports no difference. There is no new migration and no database change.
+- `pnpm db:migrate` is `prisma migrate deploy`, `pnpm db:status` is `prisma migrate status`, and `pnpm db:generate <name>`
+  is `prisma migrate dev --create-only`. The old `db:migrate` ran `drizzle-kit migrate`, which could re-apply the old
+  DDL to a Prisma-made database.
+
+### Removed
+- The Drizzle mirror: `db/`, `drizzle/`, `drizzle.config.ts` and the `drizzle-orm`, `drizzle-kit` and `mysql2`
+  packages. No code imported them.
+
 ### Added
 - `src/modules/topics/` (`TopicsModule`) — topics in group conversations, like Telegram forum topics
   (`docs/GROUP_TOPICS.md`; QA/UAT plan `docs/GROUP_TOPICS_QA_UAT_TEST_PLAN.md`; mobile reference

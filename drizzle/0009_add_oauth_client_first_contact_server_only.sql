@@ -1,1 +1,0 @@
-ALTER TABLE `oauth_clients` ADD `first_contact_server_only` boolean DEFAULT false NOT NULL;

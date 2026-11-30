@@ -115,7 +115,7 @@ export class ConversationsService {
       },
     );
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new ConversationResponseDto(
       {
         id: conversation.id,
@@ -360,7 +360,7 @@ export class ConversationsService {
       currentUserId,
       memberships.map((m) => m.conversation_id),
     );
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     // conversation_members.user_id already IS the other user's id, so no extra lookup is needed.
     return memberships.map((membership) => {
       const conversation = membership.conversation;
@@ -627,7 +627,7 @@ export class ConversationsService {
       },
     );
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(dto.sender_id);
     const response = new ConversationResponseDto(
       {
         id: conversation.id,

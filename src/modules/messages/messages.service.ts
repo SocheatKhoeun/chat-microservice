@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -8,6 +9,10 @@ import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
 import { ChatEventsService } from '../../common/services/chat-events/chat-events.service';
 import { generateHash } from '../../common/utils/generate-hash.util';
+import {
+  uploadProofKey,
+  verifyUploadPath,
+} from '../../common/utils/upload-proof.util';
 import type { Prisma } from '../../../generated/prisma/client';
 import {
   conversation_type,
@@ -105,6 +110,11 @@ export class MessagesService {
         'You can only reply to a message in the same topic!||អ្នកអាចឆ្លើយតបតែសារក្នុងប្រធានបទដូចគ្នាប៉ុណ្ណោះ!',
       );
 
+    const attachments = await this.resolveAttachments(
+      currentUserId,
+      dto.attachments,
+    );
+
     const created = await this.prismaService.messages.create({
       data: {
         hash: generateHash(),
@@ -114,14 +124,7 @@ export class MessagesService {
         ...encryptMessageContent(dto.content),
         replied_message_id: repliedMessage?.id,
         topic_id: topic?.id ?? null,
-        attachments: dto.attachments?.length
-          ? {
-              create: dto.attachments.map((a) => ({
-                file_url: a.file_url,
-                file_type: a.file_type,
-              })),
-            }
-          : undefined,
+        attachments: attachments.length ? { create: attachments } : undefined,
       },
       include: {
         replied_message: true,
@@ -132,11 +135,57 @@ export class MessagesService {
       },
     });
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new MessageResponseDto(created, baseUrl);
     this.broadcastToConversation(conversation, 'message:new', response);
 
     return response;
+  }
+
+  /**
+   * P0c: every attachment must be this sender's own recent upload (the signed path from POST
+   * v1/attachments/upload), used once. The stored url/type come from the proof; the client's type is ignored.
+   */
+  private async resolveAttachments(
+    senderId: string,
+    input: SendMessageDto['attachments'],
+  ): Promise<{ file_url: string; file_type: string }[]> {
+    if (!input?.length) return [];
+    const key = uploadProofKey(await this.settingService.getSecret());
+    const out: { file_url: string; file_type: string }[] = [];
+    for (const a of input) {
+      const r = verifyUploadPath(key, senderId, a?.file_url);
+      if (!r.ok) {
+        const body = {
+          code: r.code,
+          message:
+            r.code === 'ATTACHMENT_NOT_YOURS'
+              ? 'You can only attach files you uploaded yourself!||អ្នកអាចភ្ជាប់បានតែឯកសារដែលអ្នកបានផ្ទុកឡើងខ្លួនឯងប៉ុណ្ណោះ!'
+              : r.code === 'ATTACHMENT_EXPIRED'
+                ? 'This upload has expired; upload the file again!||ការផ្ទុកឡើងនេះផុតកំណត់ហើយ សូមផ្ទុកឡើងម្ដងទៀត!'
+                : 'This is not a file uploaded to chat!||នេះមិនមែនជាឯកសារដែលបានផ្ទុកឡើងក្នុង chat ទេ!',
+        };
+        throw r.code === 'ATTACHMENT_NOT_YOURS'
+          ? new ForbiddenException({ statusCode: 403, ...body })
+          : new BadRequestException({ statusCode: 400, ...body });
+      }
+      out.push({ file_url: r.fileUrl, file_type: r.fileType });
+    }
+    const urls = out.map((a) => a.file_url);
+    const used =
+      new Set(urls).size !== urls.length ||
+      (await this.prismaService.message_attachments.findFirst({
+        where: { file_url: { in: urls } },
+        select: { id: true },
+      }));
+    if (used)
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'ATTACHMENT_ALREADY_USED',
+        message:
+          'This upload is already attached to a message; upload the file again!||ឯកសារនេះបានភ្ជាប់ជាមួយសាររួចហើយ សូមផ្ទុកឡើងម្ដងទៀត!',
+      });
+    return out;
   }
 
   // topicHash: only that topic, or "general"; omit for the whole conversation
@@ -232,7 +281,7 @@ export class MessagesService {
     const next_cursor =
       found.length === limit ? found[found.length - 1].id : null;
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const data = found.map(
       (message) => new MessageResponseDto(message, baseUrl),
     );
@@ -309,7 +358,7 @@ export class MessagesService {
     const next_cursor =
       found.length === limit ? found[found.length - 1].id : null;
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const data = found.map(
       (message) => new MessageResponseDto(message, baseUrl),
     );
@@ -451,7 +500,7 @@ export class MessagesService {
       },
     });
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new MessageResponseDto(updated, baseUrl);
     this.broadcastToConversation(conversation, 'message:pinned', response);
 
@@ -505,7 +554,7 @@ export class MessagesService {
       take: 100,
     });
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const data = found.map(
       (message) => new MessageResponseDto(message, baseUrl),
     );
@@ -554,7 +603,7 @@ export class MessagesService {
       },
     });
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new MessageResponseDto(updated, baseUrl);
     this.broadcastToConversation(conversation, 'message:edited', response);
 
@@ -661,7 +710,7 @@ export class MessagesService {
       },
     });
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new MessageResponseDto(created, baseUrl);
     this.broadcastToConversation(targetConversation, 'message:new', response);
 

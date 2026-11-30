@@ -1,5 +1,26 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import {
+  Injectable,
+  InternalServerErrorException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  chatPublicUrl,
+  fileTicketKey,
+  signFileTicket,
+} from '../../../common/utils/file-ticket.util';
+
+/**
+ * A feature whose settings are missing is switched off on this deployment, not broken: callers get
+ * 503 with a stable `code` (STORAGE_NOT_CONFIGURED, CALLS_NOT_CONFIGURED …) so web and mobile can show
+ * "not available here" instead of a server error. A real failure (the database is down) stays a 500.
+ */
+export function notConfigured(
+  code: string,
+  message: string,
+): ServiceUnavailableException {
+  return new ServiceUnavailableException({ statusCode: 503, code, message });
+}
 
 @Injectable()
 export class SettingService {
@@ -32,49 +53,47 @@ export class SettingService {
   }
 
   async getS3Settings() {
-    try {
-      const settings = await this.prismaService.settings.findMany({
-        where: {
-          key: {
-            in: [
-              's3_endpoint',
-              's3_access_key',
-              's3_secret_key',
-              's3_bucket_name',
-              's3_port',
-              's3_use_ssl',
-            ],
-          },
+    const settings = await this.prismaService.settings.findMany({
+      where: {
+        key: {
+          in: [
+            's3_endpoint',
+            's3_access_key',
+            's3_secret_key',
+            's3_bucket_name',
+            's3_port',
+            's3_use_ssl',
+          ],
         },
-      });
+      },
+    });
 
-      if (!settings || settings.length === 0) {
-        throw new InternalServerErrorException(
-          'S3 settings not found in database',
-        );
+    const settingsMap: Record<string, string> = {};
+    settings.forEach((setting) => {
+      if (setting.key && setting.value) {
+        settingsMap[setting.key] = setting.value;
       }
+    });
 
-      const settingsMap: Record<string, string> = {};
-      settings.forEach((setting) => {
-        if (setting.key && setting.value) {
-          settingsMap[setting.key] = setting.value;
-        }
-      });
+    if (
+      !settingsMap['s3_endpoint'] ||
+      !settingsMap['s3_access_key'] ||
+      !settingsMap['s3_secret_key'] ||
+      !settingsMap['s3_bucket_name']
+    )
+      throw notConfigured(
+        'STORAGE_NOT_CONFIGURED',
+        'File storage is not configured!||ការផ្ទុកឯកសារមិនត្រូវបានកំណត់រចនាសម្ព័ន្ធទេ!',
+      );
 
-      return {
-        s3Endpoint: settingsMap['s3_endpoint'],
-        s3AccessKey: settingsMap['s3_access_key'],
-        s3SecretKey: settingsMap['s3_secret_key'],
-        s3BucketName: settingsMap['s3_bucket_name'],
-        s3Port: settingsMap['s3_port']
-          ? parseInt(settingsMap['s3_port'])
-          : 9000,
-        s3UseSsl: settingsMap['s3_use_ssl'] === 'true',
-      };
-    } catch (err) {
-      console.error('Error fetching S3 settings:', err);
-      throw new InternalServerErrorException('Failed to fetch S3 settings');
-    }
+    return {
+      s3Endpoint: settingsMap['s3_endpoint'],
+      s3AccessKey: settingsMap['s3_access_key'],
+      s3SecretKey: settingsMap['s3_secret_key'],
+      s3BucketName: settingsMap['s3_bucket_name'],
+      s3Port: settingsMap['s3_port'] ? parseInt(settingsMap['s3_port']) : 9000,
+      s3UseSsl: settingsMap['s3_use_ssl'] === 'true',
+    };
   }
 
   async getTurnSettings() {
@@ -93,7 +112,8 @@ export class SettingService {
     });
 
     if (!settingsMap['turn_secret'] || !settingsMap['turn_urls'])
-      throw new InternalServerErrorException(
+      throw notConfigured(
+        'CALLS_NOT_CONFIGURED',
         'No TURN server configured for this deployment!||មិនមានម៉ាស៊ីនមេ TURN កំណត់រចនាសម្ព័ន្ធសម្រាប់ការដាក់ពង្រាយនេះទេ!',
       );
 
@@ -136,6 +156,21 @@ export class SettingService {
         100,
       ),
     };
+  }
+
+  /**
+   * P1d: the base every attachment path is appended to, for this viewer. With CHAT_PUBLIC_URL set it is chat's own
+   * download route with a viewer ticket (chat decrypts and checks access on each open); without it, the bucket URL
+   * as before.
+   */
+  async getFileBaseUrl(viewerId: string): Promise<string> {
+    const pub = chatPublicUrl();
+    if (!pub) return this.getS3PublicUrl();
+    const ticket = signFileTicket(
+      fileTicketKey(await this.getSecret()),
+      viewerId,
+    );
+    return `${pub}/api/v1/attachments/f/${ticket}`;
   }
 
   async getS3PublicUrl() {

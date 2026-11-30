@@ -8,6 +8,10 @@ import { PrismaService } from '../../../core/services/prisma/prisma.service';
 import { SettingService } from '../../../core/services/setting/setting.service';
 import { generateHash } from '../../../common/utils/generate-hash.util';
 import { isUniqueConstraintViolation } from '../../../common/utils/prisma-error.util';
+import {
+  signChatToken,
+  tokenTtlSeconds,
+} from '../../../common/utils/chat-token.util';
 import type { users } from '../../../../generated/prisma/client';
 import {
   AccessTokenPayload,
@@ -32,6 +36,7 @@ export class LoginService {
     const access_token = await this.issueAccessToken({
       sub: user.id,
       client_id: oauthClientId,
+      ...(dto.sid ? { sid: dto.sid } : {}),
     });
 
     return new AccessTokenResponseDto(access_token);
@@ -40,14 +45,15 @@ export class LoginService {
   private async issueAccessToken(payload: AccessTokenPayload): Promise<string> {
     const secret = await this.settingService.getSecret();
     const sessionDuration = await this.settingService.getSessionDuration();
-    const expiresIn = Number(sessionDuration);
+    // P1b: capped at CHAT_TOKEN_MAX_TTL_SEC (15 min by default) whatever the settings row says
+    const expiresIn = tokenTtlSeconds(Number(sessionDuration));
 
-    if (!Number.isFinite(expiresIn) || expiresIn <= 0)
+    if (expiresIn <= 0)
       throw new InternalServerErrorException(
         'Invalid session duration configured!||រយៈពេលសម័យមិនត្រឹមត្រូវ!',
       );
 
-    return this.jwtService.signAsync(payload, { secret, expiresIn });
+    return signChatToken(this.jwtService, payload, secret, expiresIn);
   }
 
   private async resolveUser(oauthClientId: number, dto: LoginDto) {
