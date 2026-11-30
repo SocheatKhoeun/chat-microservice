@@ -160,6 +160,18 @@ export function refineMediaKind(
   return s;
 }
 
+/**
+ * multer hands the multipart file name over as latin1, so a Khmer name arrives as mojibake ("ឯកសារ" -> "á\x9E¯..").
+ * Read it back as UTF-8 when it round-trips cleanly; a name that already holds characters above U+00FF, or whose
+ * bytes are not valid UTF-8, is kept as it is.
+ */
+export function uploadedName(raw: string | undefined): string {
+  const n = raw ?? '';
+  if ([...n].some((c) => c.charCodeAt(0) > 0xff)) return n;
+  const d = Buffer.from(n, 'latin1').toString('utf8');
+  return d.includes('\uFFFD') ? n : d;
+}
+
 /** `Content-Disposition` for the stored object: inline only for safe images; the name is ASCII-safe + RFC 5987. */
 export function contentDisposition(
   s: SniffedFile,

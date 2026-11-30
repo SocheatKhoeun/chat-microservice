@@ -41,7 +41,12 @@ import {
   notConfigured,
 } from '../../core/services/setting/setting.service';
 import { UploadedAttachmentDto } from './attachments.model';
-import { contentDisposition, refineMediaKind, sniffFile } from './file-sniff';
+import {
+  contentDisposition,
+  refineMediaKind,
+  sniffFile,
+  uploadedName,
+} from './file-sniff';
 import {
   signUploadPath,
   uploadProofKey,
@@ -231,7 +236,7 @@ export class AttachmentsService {
     const path = signUploadPath(key, uploaderId, fileType, type.ext);
 
     try {
-      const disposition = contentDisposition(type, originalName);
+      const disposition = contentDisposition(type, uploadedName(originalName));
       if (this.encryptFiles) {
         // P1d: the bucket only ever sees ciphertext; type, name and size ride in metadata for chat's own download
         const sealed = sealFile(buffer, this.encryptFiles);

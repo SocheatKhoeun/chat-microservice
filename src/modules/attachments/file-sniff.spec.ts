@@ -1,5 +1,10 @@
 import { attachment_type } from '../../../generated/prisma/enums';
-import { contentDisposition, refineMediaKind, sniffFile } from './file-sniff';
+import {
+  contentDisposition,
+  refineMediaKind,
+  sniffFile,
+  uploadedName,
+} from './file-sniff';
 
 const B = (...parts: (string | number[] | Buffer)[]) =>
   Buffer.concat(
@@ -222,5 +227,18 @@ describe('contentDisposition', () => {
     expect(contentDisposition(sniffFile(FIXTURES.pdf)!, '')).toContain(
       'filename="file.pdf"',
     );
+  });
+});
+
+describe('uploadedName (Khmer file names from multer)', () => {
+  const asMulter = (n: string) => Buffer.from(n, 'utf8').toString('latin1');
+  it.each(['ឯកសារ.pdf', 'report.pdf', 'café.docx', 'ລາວ ខ្មែរ.png'])(
+    '%s round-trips',
+    (n) => expect(uploadedName(asMulter(n))).toBe(n),
+  );
+  it('keeps a name that is already unicode, or not valid UTF-8 bytes, as it is', () => {
+    expect(uploadedName('ឯកសារ.pdf')).toBe('ឯកសារ.pdf');
+    expect(uploadedName('caf\xe9.pdf')).toBe('caf\xe9.pdf');
+    expect(uploadedName(undefined)).toBe('');
   });
 });
