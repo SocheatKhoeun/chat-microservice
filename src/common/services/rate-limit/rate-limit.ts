@@ -1,0 +1,110 @@
+import { HttpException, HttpStatus } from '@nestjs/common';
+
+/**
+ * messages-telegram-p0 (CEO Yes D1-D5, 2026-11-30): per-user rate limits on the chat actions that cost the most or
+ * can be used to spam people. One sliding window per (action, user), in memory: chat runs as one node today; a shared
+ * store (Redis) comes with a second node (study P3).
+ *
+ * The send path is shared by REST POST v1/conversations/:hash and the socket `message:send`, so one budget covers
+ * both. A refused call gets 429 (REST) or `{ success: false, message }` (socket ack) with the same bilingual text.
+ *
+ * Env overrides per action: CHAT_RATE_<ACTION>_LIMIT (calls) and CHAT_RATE_<ACTION>_WINDOW_S (seconds);
+ * a value that is not a positive integer falls back to the default.
+ */
+export const RATE_DEFAULTS = {
+  send: { limit: 20, windowS: 10 },
+  search: { limit: 20, windowS: 60 },
+  invite: { limit: 10, windowS: 60 },
+} as const;
+
+export type RateAction = keyof typeof RATE_DEFAULTS;
+
+export const RATE_LIMITED_MESSAGE: Record<RateAction, string> = {
+  send: 'You are sending messages too fast. Please wait a moment!||អ្នកផ្ញើសារលឿនពេក។ សូមរង់ចាំបន្តិច!',
+  search:
+    'Too many searches. Please wait a moment!||ស្វែងរកច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
+  invite:
+    'Too many members added. Please wait a moment!||បន្ថែមសមាជិកច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
+};
+
+const positiveInt = (raw: string | undefined, fallback: number): number => {
+  if (raw === undefined || !/^\d{1,9}$/.test(raw.trim())) return fallback;
+  const n = Number(raw.trim());
+  return n > 0 ? n : fallback;
+};
+
+export function rateConfig(
+  action: RateAction,
+  env: NodeJS.ProcessEnv = process.env,
+): { limit: number; windowMs: number } {
+  const d = RATE_DEFAULTS[action];
+  const key = `CHAT_RATE_${action.toUpperCase()}`;
+  return {
+    limit: positiveInt(env[`${key}_LIMIT`], d.limit),
+    windowMs: positiveInt(env[`${key}_WINDOW_S`], d.windowS) * 1000,
+  };
+}
+
+/** Keys kept before expired windows are swept (bounds memory when many users act once). */
+const SWEEP_AT = 10_000;
+
+export class ChatRateLimiter {
+  private readonly hits = new Map<string, number[]>();
+
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly env: NodeJS.ProcessEnv = process.env,
+  ) {}
+
+  /** Counts one call; throws 429 when the user already used the action's budget in the current window. */
+  assert(action: RateAction, userId: string): void {
+    const { limit, windowMs } = rateConfig(action, this.env);
+    const t = this.now();
+    const key = `${action}:${userId}`;
+    const recent = (this.hits.get(key) ?? []).filter((x) => x > t - windowMs);
+
+    if (recent.length >= limit) {
+      this.hits.set(key, recent);
+      const retryAfter = Math.max(
+        1,
+        Math.ceil((recent[0] + windowMs - t) / 1000),
+      );
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          code: 'RATE_LIMITED',
+          message: RATE_LIMITED_MESSAGE[action],
+          retry_after: retryAfter,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    recent.push(t);
+    this.hits.set(key, recent);
+    if (this.hits.size > SWEEP_AT) this.sweep(t);
+  }
+
+  /** Drops keys whose newest hit is older than every action's window. */
+  sweep(t = this.now()): void {
+    const maxWindow = Math.max(
+      ...(Object.keys(RATE_DEFAULTS) as RateAction[]).map(
+        (a) => rateConfig(a, this.env).windowMs,
+      ),
+    );
+    for (const [key, list] of this.hits)
+      if (!list.length || list[list.length - 1] <= t - maxWindow)
+        this.hits.delete(key);
+  }
+
+  get size(): number {
+    return this.hits.size;
+  }
+
+  reset(): void {
+    this.hits.clear();
+  }
+}
+
+/** The process-wide limiter (one chat node). */
+export const chatRateLimiter = new ChatRateLimiter();

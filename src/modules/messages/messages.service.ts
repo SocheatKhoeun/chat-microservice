@@ -22,6 +22,7 @@ import {
 import { ConversationsService } from '../conversations/conversations.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { MentionPushService } from '../../common/services/mention-push/mention-push.service';
+import { chatRateLimiter } from '../../common/services/rate-limit/rate-limit';
 import {
   checkMentions,
   keptMentions,
@@ -49,6 +50,10 @@ import {
   encryptMessageContent,
 } from '../../common/utils/message-crypto.util';
 
+/** P0 search bounds: max rows decrypted per call, max results per page. */
+export const SEARCH_SCAN_MAX = 2000;
+export const SEARCH_LIMIT_MAX = 50;
+
 @Injectable()
 export class MessagesService {
   constructor(
@@ -65,6 +70,9 @@ export class MessagesService {
     conversationHash: string,
     dto: SendMessageDto,
   ): Promise<MessageResponseDto> {
+    // P0: one budget for REST + socket sends (the gateway calls this too)
+    chatRateLimiter.assert('send', currentUserId);
+
     if (!dto.content && !dto.attachments?.length)
       throw new BadRequestException(
         'A message needs content, an attachment, or both!||សារត្រូវការអត្ថបទ ឬឯកសារភ្ជាប់ណាមួយ!',
@@ -340,6 +348,7 @@ export class MessagesService {
     conversationHash: string,
     query: SearchMessagesQueryDto,
   ): Promise<MessageListResponseDto> {
+    chatRateLimiter.assert('search', currentUserId);
     const conversation = await this.conversationsService.assertMembership(
       conversationHash,
       currentUserId,
@@ -354,21 +363,31 @@ export class MessagesService {
     currentUserId: string,
     query: SearchMessagesQueryDto,
   ): Promise<MessageListResponseDto> {
+    chatRateLimiter.assert('search', currentUserId);
+    // member-only: the caller's current conversations as an id list, so the scan walks the
+    // messages(conversation_id, id) index instead of a per-row membership subquery
+    const memberships = await this.prismaService.conversation_members.findMany({
+      where: { user_id: currentUserId, left_at: null },
+      select: { conversation_id: true },
+    });
+    if (!memberships.length)
+      return new MessageListResponseDto({ data: [], next_cursor: null });
+
     return this.search(currentUserId, query, {
-      conversation: {
-        members: { some: { user_id: currentUserId, left_at: null } },
-      },
+      conversation_id: { in: memberships.map((m) => m.conversation_id) },
     });
   }
 
-  // Content is encrypted, so matching happens here instead of in SQL.
+  // Content is encrypted, so matching happens here instead of in SQL. P0 bound: one call decrypts at
+  // most SEARCH_SCAN_MAX of the newest candidates (older than `cursor`); when that cap ends the scan
+  // before `limit` matches, next_cursor points past the scanned rows so the client can page on.
   private async search(
     currentUserId: string,
     query: SearchMessagesQueryDto,
     scope: Prisma.messagesWhereInput,
   ): Promise<MessageListResponseDto> {
-    const limit = query.limit ?? 20;
-    const term = query.q.toLowerCase();
+    const limit = Math.min(query.limit ?? 20, SEARCH_LIMIT_MAX);
+    const term = query.q.trim().toLowerCase();
 
     const candidates = await this.prismaService.messages.findMany({
       where: {
@@ -380,30 +399,37 @@ export class MessagesService {
       },
       select: { id: true, message_conent: true, message_key: true },
       orderBy: { id: 'desc' },
+      take: SEARCH_SCAN_MAX,
     });
 
-    const matchedIds = candidates
-      .filter((message) =>
-        decryptMessageContent(message)?.toLowerCase().includes(term),
-      )
-      .slice(0, limit)
-      .map((message) => message.id);
-
-    const found = await this.prismaService.messages.findMany({
-      where: { id: { in: matchedIds } },
-      include: {
-        replied_message: true,
-        attachments: true,
-        reactions: true,
-        reads: true,
-        deliveries: true,
-        mentions: true,
-      },
-      orderBy: { id: 'desc' },
-    });
+    const matchedIds: number[] = [];
+    for (const message of candidates) {
+      if (decryptMessageContent(message)?.toLowerCase().includes(term))
+        matchedIds.push(message.id);
+      if (matchedIds.length === limit) break;
+    }
 
     const next_cursor =
-      found.length === limit ? found[found.length - 1].id : null;
+      matchedIds.length === limit
+        ? matchedIds[matchedIds.length - 1]
+        : candidates.length === SEARCH_SCAN_MAX
+          ? candidates[candidates.length - 1].id
+          : null;
+
+    const found = matchedIds.length
+      ? await this.prismaService.messages.findMany({
+          where: { id: { in: matchedIds } },
+          include: {
+            replied_message: true,
+            attachments: true,
+            reactions: true,
+            reads: true,
+            deliveries: true,
+            mentions: true,
+          },
+          orderBy: { id: 'desc' },
+        })
+      : [];
 
     const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const data = found.map(

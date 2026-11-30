@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -10,6 +10,7 @@ import {
   IsString,
   Max,
   MaxLength,
+  MinLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -45,10 +46,9 @@ export class AttachmentInputDto {
   file_type?: attachment_type;
 }
 
-export class MessageAttachmentDto implements Pick<
-  message_attachments,
-  'id' | 'file_url' | 'file_type'
-> {
+export class MessageAttachmentDto
+  implements Pick<message_attachments, 'id' | 'file_url' | 'file_type'>
+{
   @ApiProperty({ description: 'The internal id of the attachment.' })
   id: number;
 
@@ -68,10 +68,9 @@ export class MessageAttachmentDto implements Pick<
   }
 }
 
-export class MessageReactionDto implements Pick<
-  message_reactions,
-  'user_id' | 'reaction' | 'created_at'
-> {
+export class MessageReactionDto
+  implements Pick<message_reactions, 'user_id' | 'reaction' | 'created_at'>
+{
   @ApiProperty({
     description: "The reacting user's unique identifier in the calling system.",
   })
@@ -92,10 +91,9 @@ export class MessageReactionDto implements Pick<
   }
 }
 
-export class MessageReadDto implements Pick<
-  message_reads,
-  'user_id' | 'read_at'
-> {
+export class MessageReadDto
+  implements Pick<message_reads, 'user_id' | 'read_at'>
+{
   @ApiProperty({
     description: "The reading user's unique identifier in the calling system.",
   })
@@ -110,10 +108,9 @@ export class MessageReadDto implements Pick<
   }
 }
 
-export class MessageDeliveryDto implements Pick<
-  message_deliveries,
-  'user_id' | 'delivered_at'
-> {
+export class MessageDeliveryDto
+  implements Pick<message_deliveries, 'user_id' | 'delivered_at'>
+{
   @ApiProperty({
     description: "The recipient's unique identifier in the calling system.",
   })
@@ -291,10 +288,17 @@ export class ListMessagesQueryDto {
 }
 
 export class SearchMessagesQueryDto {
-  @ApiProperty({ description: 'Text to search for in message content.' })
+  @ApiProperty({
+    description:
+      'Text to search for in message content (2-100 characters after trimming).',
+    minLength: 2,
+    maxLength: 100,
+  })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
-  @MaxLength(255)
+  @MinLength(2)
+  @MaxLength(100)
   q!: string;
 
   @ApiPropertyOptional({
@@ -308,14 +312,16 @@ export class SearchMessagesQueryDto {
   cursor?: number;
 
   @ApiPropertyOptional({
-    description: 'Max number of messages to return.',
+    description:
+      'Max number of messages to return (1-50). One call scans at most 2000 messages; a page can hold fewer than `limit` with a non-null next_cursor, so keep paging until next_cursor is null.',
     default: 20,
+    maximum: 50,
   })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(100)
+  @Max(50)
   limit?: number;
 }
 
@@ -330,10 +336,9 @@ type RepliedMessageInput = Pick<
   | 'created_at'
 >;
 
-export class RepliedMessageDto implements Pick<
-  messages,
-  'id' | 'hash' | 'sender_id' | 'type' | 'created_at'
-> {
+export class RepliedMessageDto
+  implements Pick<messages, 'id' | 'hash' | 'sender_id' | 'type' | 'created_at'>
+{
   @ApiProperty({ description: 'The internal id of the message.' })
   id: number;
 
@@ -426,22 +431,25 @@ export class MessageMentionDto {
   }
 }
 
-export class MessageResponseDto implements Pick<
-  messages,
-  | 'id'
-  | 'hash'
-  | 'conversation_id'
-  | 'sender_id'
-  | 'type'
-  | 'replied_message_id'
-  | 'edited_at'
-  | 'deleted_at'
-  | 'is_pinned'
-  | 'pinned_at'
-  | 'pinned_by'
-  | 'original_sender_id'
-  | 'created_at'
-> {
+export class MessageResponseDto
+  implements
+    Pick<
+      messages,
+      | 'id'
+      | 'hash'
+      | 'conversation_id'
+      | 'sender_id'
+      | 'type'
+      | 'replied_message_id'
+      | 'edited_at'
+      | 'deleted_at'
+      | 'is_pinned'
+      | 'pinned_at'
+      | 'pinned_by'
+      | 'original_sender_id'
+      | 'created_at'
+    >
+{
   @ApiProperty({ description: 'The internal id of the message.' })
   id: number;
 

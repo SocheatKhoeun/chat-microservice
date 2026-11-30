@@ -42,6 +42,7 @@ type ConversationWithMembers = Prisma.conversationsGetPayload<{
   include: { members: { include: { user: true } } };
 }>;
 import { encryptMessageContent } from '../../common/utils/message-crypto.util';
+import { chatRateLimiter } from '../../common/services/rate-limit/rate-limit';
 
 @Injectable()
 export class ConversationsService {
@@ -864,6 +865,7 @@ export class ConversationsService {
     conversationHash: string,
     dto: AddGroupMembersDto,
   ): Promise<GroupMemberDto[]> {
+    chatRateLimiter.assert('invite', currentUserId);
     const conversation = await this.assertMembership(
       conversationHash,
       currentUserId,
