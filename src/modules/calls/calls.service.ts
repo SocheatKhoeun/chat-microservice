@@ -18,6 +18,7 @@ import {
   conversation_type,
 } from '../../../generated/prisma/enums';
 import { chatRateLimiter } from '../../common/services/rate-limit/rate-limit';
+import { callsHardeningOn } from '../../common/utils/calls-flag.util';
 import { BlocksService } from '../blocks/blocks.service';
 import { ConversationsService } from '../conversations/conversations.service';
 import {
@@ -41,11 +42,21 @@ const liveParticipationWhere = (userId: string) => ({
   call: { status: { in: [call_status.ringing, call_status.active] } },
 });
 
-/** Calls C0: an unanswered call becomes `missed` after this many seconds (env CHAT_CALL_RING_TIMEOUT_S, 10-300). */
+/**
+ * Calls C0: an unanswered call becomes `missed` after this many seconds (env CHAT_CALL_RING_TIMEOUT_S, 10-300). The
+ * default 90 s is longer than the installed Flutter app's own dial timeout (78 s), so the app always ends first and
+ * sees nothing new; the server only closes calls a client abandoned (app killed, network lost).
+ */
+export const RING_TIMEOUT_DEFAULT_S = 90;
 export function ringTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.CHAT_CALL_RING_TIMEOUT_S?.trim();
-  const n = raw && /^\d{1,3}$/.test(raw) ? Number(raw) : 45;
-  return (n >= 10 && n <= 300 ? n : 45) * 1000;
+  const n = raw && /^\d{1,3}$/.test(raw) ? Number(raw) : RING_TIMEOUT_DEFAULT_S;
+  return (n >= 10 && n <= 300 ? n : RING_TIMEOUT_DEFAULT_S) * 1000;
+}
+
+/** Rate-limit a call action only when the C0 server flag is on. */
+function assertCallRate(action: 'call_invite' | 'call_signal', userId: string) {
+  if (callsHardeningOn()) chatRateLimiter.assert(action, userId);
 }
 
 export const CALL_BLOCKED_MESSAGE =
@@ -129,7 +140,7 @@ export class CallsService implements OnModuleDestroy {
     participantUserIds?: string[],
   ): Promise<CallResponseDto> {
     // calls C0 (study G4): starting a call rings people; 5 a minute per user
-    chatRateLimiter.assert('call_invite', currentUserId);
+    assertCallRate('call_invite', currentUserId);
     const conversation = await this.conversationsService.assertMembership(
       conversationHash,
       currentUserId,
@@ -155,9 +166,10 @@ export class CallsService implements OnModuleDestroy {
     // calls C0 (study G3): a block either way means no ring. A direct call is refused outright (as messages are);
     // a group call simply skips the people the caller blocked or who blocked the caller.
     const blocked = new Set<string>();
-    for (const id of wanted)
-      if (await this.blocksService.isBlockedEitherWay(currentUserId, id))
-        blocked.add(id);
+    if (callsHardeningOn())
+      for (const id of wanted)
+        if (await this.blocksService.isBlockedEitherWay(currentUserId, id))
+          blocked.add(id);
     if (blocked.size && conversation.type === conversation_type.direct)
       throw new ForbiddenException(CALL_BLOCKED_MESSAGE);
     const inviteeIds = wanted.filter((id) => !blocked.has(id));
@@ -178,6 +190,7 @@ export class CallsService implements OnModuleDestroy {
 
     // a ringing call older than the ring timeout (its timer died with a restart) is closed as missed first
     if (
+      callsHardeningOn() &&
       existingCall?.status === call_status.ringing &&
       existingCall.started_at &&
       Date.now() - existingCall.started_at.getTime() >= ringTimeoutMs()
@@ -226,7 +239,7 @@ export class CallsService implements OnModuleDestroy {
 
     const response = new CallResponseDto(call);
     this.broadcast(call, 'call:invite', response);
-    this.armRingTimer(call.id);
+    if (callsHardeningOn()) this.armRingTimer(call.id);
     return response;
   }
 
@@ -291,7 +304,7 @@ export class CallsService implements OnModuleDestroy {
     currentUserId: string,
     callHash: string,
   ): Promise<CallResponseDto> {
-    chatRateLimiter.assert('call_signal', currentUserId);
+    assertCallRate('call_signal', currentUserId);
     const call = await this.getCallForParticipant(currentUserId, callHash);
     const participant = this.findParticipant(call, currentUserId);
 
@@ -316,14 +329,15 @@ export class CallsService implements OnModuleDestroy {
     targetUserId: string,
     signal: unknown,
   ): Promise<CallResponseDto> {
-    chatRateLimiter.assert('call_signal', currentUserId);
+    assertCallRate('call_signal', currentUserId);
     const call = await this.getCallForParticipant(currentUserId, callHash);
 
     if (
       call.status === call_status.ended ||
       call.status === call_status.cancelled ||
-      call.status === call_status.missed ||
-      call.status === call_status.rejected
+      (callsHardeningOn() &&
+        (call.status === call_status.missed ||
+          call.status === call_status.rejected))
     )
       throw new BadRequestException(
         'This call has already ended!||ការហៅនេះបានបញ្ចប់រួចហើយ!',
@@ -428,7 +442,7 @@ export class CallsService implements OnModuleDestroy {
     targetUserId: string,
     signal: unknown,
   ): Promise<void> {
-    chatRateLimiter.assert('call_signal', currentUserId);
+    assertCallRate('call_signal', currentUserId);
     const call = await this.getCallForParticipant(currentUserId, callHash);
     // Must also be a call participant, so a candidate can't be relayed to someone outside the call.
     this.findParticipant(call, targetUserId);
@@ -448,7 +462,7 @@ export class CallsService implements OnModuleDestroy {
     videoEnabled: boolean,
     audioEnabled: boolean,
   ): Promise<void> {
-    chatRateLimiter.assert('call_signal', currentUserId);
+    assertCallRate('call_signal', currentUserId);
     const call = await this.getCallForParticipant(currentUserId, callHash);
     const otherParticipantIds = call.participants
       .map((p) => p.user_id)

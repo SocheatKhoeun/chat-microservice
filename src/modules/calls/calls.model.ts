@@ -170,7 +170,8 @@ export class IceServerDto {
 export class TurnCredentialsResponseDto {
   @ApiProperty({
     type: [IceServerDto],
-    description: 'STUN/TURN server entries to configure client-side RTCPeerConnection ICE servers.',
+    description:
+      'STUN/TURN server entries to configure client-side RTCPeerConnection ICE servers.',
   })
   iceServers: IceServerDto[];
 

@@ -1,7 +1,11 @@
 import { ValidateBy, ValidationOptions, buildMessage } from 'class-validator';
+import { callsHardeningOn } from '../utils/calls-flag.util';
 
-/** Calls C0 (study G4): an SDP offer/answer is a few KB; anything near this bound is not a real WebRTC signal. */
-export const CALL_SIGNAL_MAX_BYTES = 16 * 1024;
+/**
+ * Calls C0 (study G4): a real SDP offer/answer is 2-10 KB (flutter_webrtc audio+video with trickle ICE); 32 KB leaves
+ * room for many codecs and non-trickle offers while still stopping a socket from relaying megabytes to another user.
+ */
+export const CALL_SIGNAL_MAX_BYTES = 32 * 1024;
 
 /** The UTF-8 size of a value as JSON, or -1 when it is not a string, a plain object or an array (or cannot be serialized). */
 export function jsonBytes(value: unknown): number {
@@ -32,6 +36,8 @@ export function MaxJsonBytes(
       constraints: [max],
       validator: {
         validate: (value: unknown): boolean => {
+          // server flag off: as before C0 (any defined signal is relayed)
+          if (!callsHardeningOn()) return true;
           const n = jsonBytes(value);
           return n >= 0 && n <= max;
         },

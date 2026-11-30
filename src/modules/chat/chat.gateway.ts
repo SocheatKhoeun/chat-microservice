@@ -44,6 +44,7 @@ import {
   TypingDto,
   WsSendMessageDto,
 } from './chat.model';
+import { callsHardeningOn } from '../../common/utils/calls-flag.util';
 
 interface SocketData {
   user?: users;
@@ -98,7 +99,9 @@ export class ChatGateway
     // the user's live calls (call:end makes the other side close its peer connection). Per user, not per device:
     // the call rows do not say which device holds the media.
     this.chatEventsService.onSessionEnded((userId) =>
-      this.callsService.endStaleCallsForUser(userId),
+      callsHardeningOn()
+        ? this.callsService.endStaleCallsForUser(userId)
+        : Promise.resolve(),
     );
     // P1b2 backstop: a socket whose OMS session ended without a revoke push (api down at logout, a disabled
     // organization) still closes within one re-check interval

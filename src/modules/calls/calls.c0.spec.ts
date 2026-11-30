@@ -19,6 +19,7 @@ import {
   validateDto,
 } from '../../common/utils/validate-dto.util';
 import { CallIceCandidateDto, CallSignalDto } from '../chat/chat.model';
+import { callsHardeningOn } from '../../common/utils/calls-flag.util';
 import {
   CALL_BLOCKED_MESSAGE,
   CallsService,
@@ -187,8 +188,14 @@ const group: Conv = {
   ],
 };
 
-beforeEach(() => chatRateLimiter.reset());
-afterEach(() => jest.useRealTimers());
+beforeEach(() => {
+  chatRateLimiter.reset();
+  process.env.CHAT_CALLS_HARDENING = 'on';
+});
+afterEach(() => {
+  jest.useRealTimers();
+  delete process.env.CHAT_CALLS_HARDENING;
+});
 
 describe('calls C0 G3: blocks stop a ring', () => {
   it('a direct call to someone who blocked the caller (or whom the caller blocked) is 403, and no call row is made', async () => {
@@ -237,8 +244,8 @@ describe('calls C0 G3: blocks stop a ring', () => {
 describe('calls C0 G4: signal bounds and rate limits', () => {
   const base = { call_hash: 'h', target_user_id: 'b' };
 
-  it('an ICE/offer signal and an answer up to 16 KB pass; over 16 KB, a number or null are refused', async () => {
-    const ok = { type: 'offer', sdp: 'v=0\r\n'.padEnd(12_000, 'a') };
+  it('an ICE/offer signal and an answer up to 32 KB pass; over 32 KB, a number or null are refused', async () => {
+    const ok = { type: 'offer', sdp: 'v=0\r\n'.padEnd(24_000, 'a') };
     await expect(
       validateDto(CallIceCandidateDto, { ...base, signal: ok }),
     ).resolves.toBeDefined();
@@ -298,18 +305,18 @@ describe('calls C0 G4: signal bounds and rate limits', () => {
 });
 
 describe('calls C0: ring timeout', () => {
-  it('ringTimeoutMs: 45 s by default, env 10-300 s, anything else falls back', () => {
-    expect(ringTimeoutMs({})).toBe(45_000);
+  it('ringTimeoutMs: 90 s by default (longer than the 78 s app dial timeout), env 10-300 s, anything else falls back', () => {
+    expect(ringTimeoutMs({})).toBe(90_000);
     expect(ringTimeoutMs({ CHAT_CALL_RING_TIMEOUT_S: '30' })).toBe(30_000);
     for (const bad of ['5', '301', 'abc', '-1', ''])
-      expect(ringTimeoutMs({ CHAT_CALL_RING_TIMEOUT_S: bad })).toBe(45_000);
+      expect(ringTimeoutMs({ CHAT_CALL_RING_TIMEOUT_S: bad })).toBe(90_000);
   });
 
   it('an unanswered call becomes missed after the timeout; invitees missed, the caller left; call:end goes to everyone', async () => {
     jest.useFakeTimers();
     const h = harness(direct);
     const call = await h.calls.initiateCall('a', 'dm', 'audio');
-    await jest.advanceTimersByTimeAsync(44_000);
+    await jest.advanceTimersByTimeAsync(89_000);
     expect(h.store.calls[0].status).toBe('ringing');
     await jest.advanceTimersByTimeAsync(1_500);
     expect(h.store.calls[0]).toMatchObject({ status: 'missed' });
@@ -331,13 +338,13 @@ describe('calls C0: ring timeout', () => {
     const h = harness(direct);
     const call = await h.calls.initiateCall('a', 'dm', 'audio');
     await h.calls.answer('b', call.hash!, 'a', { type: 'answer', sdp: 'v=0' });
-    await jest.advanceTimersByTimeAsync(60_000);
+    await jest.advanceTimersByTimeAsync(120_000);
     expect(h.store.calls[0].status).toBe('active');
     expect(h.events.filter((e) => e.event === 'call:end')).toHaveLength(0);
 
     const h2 = harness(direct);
     const c2 = await h2.calls.initiateCall('a', 'dm', 'audio');
-    await jest.advanceTimersByTimeAsync(46_000);
+    await jest.advanceTimersByTimeAsync(91_000);
     await expect(
       h2.calls.answer('b', c2.hash!, 'a', { type: 'answer', sdp: 'v=0' }),
     ).rejects.toMatchObject({ status: 400 });
@@ -420,5 +427,41 @@ describe('calls C0 G13: a revoked session ends the calls', () => {
     const end = h.events.find((e) => e.event === 'call:end');
     expect(end?.users).toContain('a');
     h.calls.onModuleDestroy();
+  });
+});
+
+describe('calls C0 server flag off (CHAT_CALLS_HARDENING unset): exactly as before C0, so the installed app sees nothing new', () => {
+  beforeEach(() => delete process.env.CHAT_CALLS_HARDENING);
+
+  it('callsHardeningOn only for "on"', () => {
+    expect(callsHardeningOn({})).toBe(false);
+    for (const v of ['off', '1', 'true', 'yes', ''])
+      expect(callsHardeningOn({ CHAT_CALLS_HARDENING: v })).toBe(false);
+    expect(callsHardeningOn({ CHAT_CALLS_HARDENING: ' ON ' })).toBe(true);
+  });
+
+  it('a blocked direct call still rings, no ring timer, many invites/signals, any signal size', async () => {
+    jest.useFakeTimers();
+    const h = harness(direct, [['b', 'a']]);
+    const call = await h.calls.initiateCall('a', 'dm', 'audio');
+    expect(h.store.calls).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(600_000);
+    expect(h.store.calls[0].status).toBe('ringing');
+    for (let i = 0; i <= RATE_DEFAULTS.call_signal.limit; i++)
+      await h.calls.relayIceCandidate('a', call.hash!, 'b', {
+        candidate: `c${i}`,
+      });
+    for (let i = 0; i <= RATE_DEFAULTS.call_invite.limit; i++) {
+      h.store.calls.forEach((c) => (c.status = 'ended'));
+      await h.calls.initiateCall('a', 'dm', 'audio');
+    }
+    const huge = { type: 'offer', sdp: 'x'.repeat(CALL_SIGNAL_MAX_BYTES * 4) };
+    await expect(
+      validateDto(CallIceCandidateDto, {
+        call_hash: 'h',
+        target_user_id: 'b',
+        signal: huge,
+      }),
+    ).resolves.toBeDefined();
   });
 });
