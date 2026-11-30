@@ -21,6 +21,9 @@ import { RequestLogMiddleware } from './common/middleware/request-log.middleware
     AuthModule,
     ProfileModule,
     ConversationsModule,
+    // P2: before MessagesModule, whose DELETE/PATCH v1/conversations/:conversation_hash/:message_hash would
+    // otherwise take DELETE v1/conversations/:hash/draft (Express matches routes in registration order)
+    PersonalModule,
     MessagesModule,
     ChatModule,
     AttachmentsModule,
@@ -28,7 +31,6 @@ import { RequestLogMiddleware } from './common/middleware/request-log.middleware
     FoldersModule,
     TopicsModule,
     HealthModule,
-    PersonalModule,
   ],
   controllers: [AppController],
   providers: [AppService],
