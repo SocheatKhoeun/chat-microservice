@@ -213,6 +213,18 @@ export class ConversationListItemDto implements Pick<
   })
   unread_count: number;
 
+  @ApiProperty({
+    description:
+      'sec-oms-11b: a chat request is pending in this direct conversation (either side). Not an accepted contact yet: leave it out of group member pickers.',
+  })
+  pending: boolean;
+
+  @ApiProperty({
+    description:
+      'sec-oms-11b: you sent the pending request (you wait for the other side); false when they asked you or nothing is pending.',
+  })
+  requested_by_me: boolean;
+
   constructor(
     input: {
       id: number;
@@ -229,6 +241,8 @@ export class ConversationListItemDto implements Pick<
       is_archived: boolean;
       is_pinned: boolean;
       unread_count: number;
+      request_by?: string | null;
+      current_user_id?: string;
     },
     baseUrl: string,
   ) {
@@ -248,6 +262,9 @@ export class ConversationListItemDto implements Pick<
     this.is_archived = input.is_archived;
     this.is_pinned = input.is_pinned;
     this.unread_count = input.unread_count;
+    this.pending = !!input.request_by;
+    this.requested_by_me =
+      !!input.request_by && input.request_by === input.current_user_id;
   }
 }
 

@@ -8,6 +8,7 @@ import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from 'src/core/services/prisma/prisma.service';
 import { SettingService } from 'src/core/services/setting/setting.service';
 import type { AccessTokenPayload } from 'src/modules/auth/login/login.model';
+import { verifyChatToken } from 'src/common/utils/chat-token.util';
 
 @Injectable()
 export class OauthJwtGuard implements CanActivate {
@@ -38,7 +39,7 @@ export class OauthJwtGuard implements CanActivate {
     let token: AccessTokenPayload;
 
     try {
-      token = await this.jwtService.verifyAsync(jwtToken, { secret });
+      token = await verifyChatToken(this.jwtService, jwtToken, secret);
     } catch {
       throw new UnauthorizedException([
         'Token is invalid or expired||កូដសម្គាល់កម្មវិធីមិនត្រឹមត្រូវ ឬ ផុតកំណត់!',

@@ -57,6 +57,15 @@ export class ConversationsService {
     dto: StartDirectConversationDto,
     oauthClientId: number | null,
   ): Promise<ConversationResponseDto> {
+    // sec-oms-11d: with the client flag ON a user token only resumes an existing conversation; checked
+    // before any user lookup or creation, so the refusal says nothing about the target
+    if (
+      dto.user_id !== currentUserId &&
+      (await this.firstContactServerOnly(currentUserId)) &&
+      !(await this.hasDirectConversation(currentUserId, dto.user_id))
+    )
+      throw this.firstContactForbidden();
+
     const targetUser = await this.findOrCreateUser(dto.user_id, oauthClientId);
 
     const targetUserId = targetUser.id;
@@ -72,6 +81,8 @@ export class ConversationsService {
       currentUserId,
       targetUserId,
     );
+    // sec-oms-11b: a pending requester cannot "re-start" the conversation to slip a message in
+    this.assertNotPendingRequester(directConversation, currentUserId);
 
     const { conversation, message } = await this.prismaService.$transaction(
       async (tx) => {
@@ -376,6 +387,8 @@ export class ConversationsService {
           is_archived: membership.is_archived,
           is_pinned: membership.is_pinned,
           unread_count: unreadCounts.get(conversation.id) ?? 0,
+          request_by: conversation.request_by,
+          current_user_id: currentUserId,
         },
         baseUrl,
       );
@@ -538,6 +551,145 @@ export class ConversationsService {
     return contacts.map((member) => member.user_id);
   }
 
+  /**
+   * sec-oms-11b: while a chat request is pending (request_by set by the trusted client), the requester may
+   * add no content to that conversation: no message, file, edit, reaction, forward or call. The receiver
+   * can still answer. Only the trusted client (Basic auth) opens or accepts a request.
+   */
+  assertNotPendingRequester(
+    conversation: { request_by?: string | null },
+    userId: string,
+  ): void {
+    if (conversation.request_by && conversation.request_by === userId)
+      throw new ForbiddenException(
+        'Wait until your chat request is accepted!||សូមរង់ចាំរហូតដល់សំណើជជែករបស់អ្នកត្រូវបានទទួល!',
+      );
+  }
+
+  /**
+   * sec-oms-11b (trusted client only): open or re-open a chat request from sender to receiver. The direct
+   * conversation is created or resumed, the sender becomes the pending requester and the client's fixed
+   * opener is the only message written. Both users must belong to the calling client.
+   */
+  async openRequest(
+    oauthClientId: number,
+    dto: {
+      sender_id: string;
+      receiver_id: string;
+      message: string;
+      hold?: boolean;
+    },
+  ): Promise<ConversationResponseDto> {
+    // sec-oms-11d: hold:false (same organisation) opens without a request hold; it never lifts a hold
+    // and a pending requester still adds nothing
+    const hold = dto.hold !== false;
+    if (dto.sender_id === dto.receiver_id)
+      throw new BadRequestException(
+        'You cannot start a conversation with yourself!||អ្នកមិនអាចជជែកជាមួយខ្លួនឯងបានទេ!',
+      );
+    const [sender, receiver] = await Promise.all([
+      this.findOrCreateClientUser(dto.sender_id, oauthClientId),
+      this.findOrCreateClientUser(dto.receiver_id, oauthClientId),
+    ]);
+    await this.blocksService.assertNotBlocked(sender.id, receiver.id);
+
+    const directConversation = await this.findOrCreateDirectConversation(
+      sender.id,
+      receiver.id,
+    );
+    if (!hold) this.assertNotPendingRequester(directConversation, sender.id);
+
+    const { conversation, message } = await this.prismaService.$transaction(
+      async (tx) => {
+        await tx.conversation_members.createMany({
+          data: [
+            { conversation_id: directConversation.id, user_id: sender.id },
+            { conversation_id: directConversation.id, user_id: receiver.id },
+          ],
+          skipDuplicates: true,
+        });
+        const conversation = hold
+          ? await tx.conversations.update({
+              where: { id: directConversation.id },
+              data: { request_by: sender.id },
+            })
+          : directConversation;
+        const message = await tx.messages.create({
+          data: {
+            hash: generateHash(),
+            conversation_id: conversation.id,
+            sender_id: sender.id,
+            type: message_type.text,
+            ...encryptMessageContent(dto.message),
+          },
+        });
+        return { conversation, message };
+      },
+    );
+
+    const baseUrl = await this.settingService.getS3PublicUrl();
+    const response = new ConversationResponseDto(
+      {
+        id: conversation.id,
+        hash: conversation.hash,
+        type: conversation.type,
+        sender_id: receiver.id,
+        message,
+        created_at: conversation.created_at,
+        updated_at: conversation.updated_at,
+      },
+      baseUrl,
+    );
+
+    this.chatEventsService.safeBroadcast(() =>
+      this.chatEventsService.notifyUser(receiver.id, 'conversation_started', {
+        ...response,
+        sender_id: sender.id,
+      }),
+    );
+
+    return response;
+  }
+
+  /**
+   * sec-oms-11b (trusted client only): the receiver accepted; the requester may chat freely again.
+   * Idempotent once accepted. The requester can never accept its own request.
+   */
+  async acceptRequest(
+    oauthClientId: number,
+    conversationHash: string,
+    receiverId: string,
+  ): Promise<{ hash: string; accepted: true }> {
+    const conversation = await this.prismaService.conversations.findUnique({
+      where: { hash: conversationHash },
+      include: { members: { include: { user: true } } },
+    });
+    const receiver = conversation?.members.find(
+      (m) =>
+        m.user_id === receiverId &&
+        !m.left_at &&
+        m.user?.oauth_client_id === oauthClientId,
+    );
+    if (
+      !conversation ||
+      conversation.type !== conversation_type.direct ||
+      !receiver
+    )
+      throw new NotFoundException(
+        'Conversation not found!||រកមិនឃើញការសន្ទនា!',
+      );
+    if (conversation.request_by === receiverId)
+      throw new ForbiddenException(
+        'Only the receiver can accept this request!||មានតែអ្នកទទួលទេដែលអាចទទួលសំណើនេះ!',
+      );
+    if (conversation.request_by)
+      await this.prismaService.conversations.update({
+        where: { id: conversation.id },
+        data: { request_by: null },
+      });
+    return { hash: conversation.hash, accepted: true };
+  }
+
   async assertMembership(conversationHash: string, userId: string) {
     const conversation = await this.prismaService.conversations.findUnique({
       where: { hash: conversationHash },
@@ -574,6 +726,7 @@ export class ConversationsService {
         'A group needs at least one other member!||ក្រុមត្រូវការសមាជិកយ៉ាងហោចណាស់ម្នាក់ទៀត!',
       );
 
+    await this.assertAcceptedContacts(currentUserId, memberIds);
     await this.assertUsersExist(memberIds);
 
     const conversation = await this.prismaService.$transaction(async (tx) => {
@@ -692,6 +845,7 @@ export class ConversationsService {
         'No new members to add!||គ្មានសមាជិកថ្មីត្រូវបន្ថែមទេ!',
       );
 
+    await this.assertAcceptedContacts(currentUserId, newIds);
     await this.assertUsersExist(newIds);
 
     const joinedAt = new Date();
@@ -889,6 +1043,62 @@ export class ConversationsService {
     return new GroupMemberDto(updated);
   }
 
+  /** sec-oms-11d: the actor's own client flag, read from the DB (never from the request). */
+  private async firstContactServerOnly(userId: string): Promise<boolean> {
+    const user = await this.prismaService.users.findUnique({
+      where: { id: userId },
+      select: { oauth_client: { select: { first_contact_server_only: true } } },
+    });
+    return user?.oauth_client?.first_contact_server_only === true;
+  }
+
+  /** sec-oms-11d: one refusal for every case (unknown user, no conversation, not a contact). */
+  private firstContactForbidden(): ForbiddenException {
+    return new ForbiddenException(
+      'Send a contact request from the app first!||សូមផ្ញើសំណើទំនាក់ទំនងពីកម្មវិធីជាមុនសិន!',
+    );
+  }
+
+  private async hasDirectConversation(
+    userId: string,
+    otherId: string,
+  ): Promise<boolean> {
+    const found = await this.prismaService.conversations.findFirst({
+      where: {
+        direct_key: directConversationKey(userId, otherId),
+        type: conversation_type.direct,
+        members: { some: { user_id: userId, left_at: null } },
+      },
+      select: { id: true },
+    });
+    return !!found;
+  }
+
+  /**
+   * sec-oms-11d: with the client flag ON, a group may hold only the actor's accepted contacts: users
+   * with a direct conversation with the actor and no pending request (request_by null).
+   */
+  private async assertAcceptedContacts(
+    userId: string,
+    memberIds: string[],
+  ): Promise<void> {
+    if (!(await this.firstContactServerOnly(userId))) return;
+    const rows = await this.prismaService.conversations.findMany({
+      where: {
+        type: conversation_type.direct,
+        request_by: null,
+        direct_key: {
+          in: memberIds.map((id) => directConversationKey(userId, id)),
+        },
+        members: { some: { user_id: userId, left_at: null } },
+      },
+      select: { direct_key: true },
+    });
+    const keys = new Set(rows.map((row) => row.direct_key));
+    if (memberIds.some((id) => !keys.has(directConversationKey(userId, id))))
+      throw this.firstContactForbidden();
+  }
+
   private async findOrCreateUser(userId: string, oauthClientId: number | null) {
     const existing = await this.prismaService.users.findUnique({
       where: { id: userId },
@@ -906,6 +1116,16 @@ export class ConversationsService {
         where: { id: userId },
       });
     }
+  }
+
+  /** sec-oms-11b: a user of this client (created on first use); a user of another client is refused. */
+  private async findOrCreateClientUser(userId: string, oauthClientId: number) {
+    const user = await this.findOrCreateUser(userId, oauthClientId);
+    if (user.oauth_client_id !== oauthClientId)
+      throw new NotFoundException(
+        `User(s) not found: ${userId}||រកមិនឃើញអ្នកប្រើប្រាស់មួយចំនួន!`,
+      );
+    return user;
   }
 
   private async findOrCreateDirectConversation(

@@ -7,6 +7,7 @@ import { ConversationsModule } from '../conversations/conversations.module';
 import { MessagesModule } from '../messages/messages.module';
 import { CallsModule } from '../calls/calls.module';
 import { ChatGateway } from './chat.gateway';
+import { SessionCheckService } from '../../common/services/session-check/session-check.service';
 
 @Module({
   imports: [
@@ -16,6 +17,6 @@ import { ChatGateway } from './chat.gateway';
     CallsModule,
     ChatEventsModule,
   ],
-  providers: [ChatGateway, PrismaService, SettingService],
+  providers: [ChatGateway, PrismaService, SettingService, SessionCheckService],
 })
 export class ChatModule {}

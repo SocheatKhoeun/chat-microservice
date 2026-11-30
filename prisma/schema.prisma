@@ -26,6 +26,12 @@ model oauth_clients {
   client_secret String
   grant_type_id Int
   is_disabled   Boolean  @default(false)
+  // sec-oms-11d: ON -> this client's users start a first chat only via the trusted server routes
+  first_contact_server_only Boolean @default(false)
+  // sec-chat-token (b): ON -> /v1/auth/login and v1/server/* only from server_ip_allowlist (empty = refused)
+  login_server_only Boolean @default(false)
+  // sec-chat-token (b): optional source IPs / CIDRs (comma or space separated) for login + server routes
+  server_ip_allowlist String? @db.VarChar(1024)
   created_at    DateTime @default(now())
   updated_at    DateTime @updatedAt
 
@@ -87,6 +93,8 @@ model conversations {
   avatar_url  String?            @db.VarChar(255)
   created_by  String?            @db.VarChar(255)
   direct_key  String?            @unique @db.VarChar(255)
+  /// sec-oms-11b: while set, the request is pending and this requester may add no content (only the trusted client opens / accepts)
+  request_by  String?            @db.VarChar(255)
 
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
@@ -122,7 +130,7 @@ model conversation_members {
   user         users         @relation(fields: [user_id], references: [id])
 
   @@unique([conversation_id, user_id])
-  @@index([user_id, is_archived, left_at, is_pinned, conversation_id])
+  @@index([user_id, is_archived, left_at, is_pinned, conversation_id], map: "conversation_members_user_id_is_archived_left_at_is_pinned_idx")
   @@map("conversation_members")
 }
 
@@ -153,7 +161,7 @@ model messages {
   conversation    conversations         @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
   topic           conversation_topics?  @relation(fields: [topic_id], references: [id], onDelete: SetNull)
   sender          users                 @relation("MessageSender", fields: [sender_id], references: [id])
-  pinner          users?                @relation("MessagePinner", fields: [pinned_by], references: [id])
+  pinner          users?                @relation("MessagePinner", fields: [pinned_by], references: [id], onDelete: Restrict, onUpdate: Cascade)
   original_sender users?                @relation("MessageOriginalSender", fields: [original_sender_id], references: [id], onDelete: SetNull)
   replied_message messages?             @relation("MessageReplies", fields: [replied_message_id], references: [id])
   replies         messages[]            @relation("MessageReplies")
