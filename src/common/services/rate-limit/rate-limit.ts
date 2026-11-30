@@ -17,6 +17,10 @@ export const RATE_DEFAULTS = {
   invite: { limit: 10, windowS: 60 },
   // P2 Saved/Drafts writes (a draft is saved while typing, debounced by the client)
   personal: { limit: 60, windowS: 60 },
+  // calls C0 (study G4): starting a call rings people, so it is tight; signalling (ring/answer/ICE/media state)
+  // is chatty during setup (dozens of ICE candidates per peer) but bounded
+  call_invite: { limit: 5, windowS: 60 },
+  call_signal: { limit: 300, windowS: 60 },
 } as const;
 
 export type RateAction = keyof typeof RATE_DEFAULTS;
@@ -29,6 +33,10 @@ export const RATE_LIMITED_MESSAGE: Record<RateAction, string> = {
     'Too many changes. Please wait a moment!||ផ្លាស់ប្ដូរច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
   invite:
     'Too many members added. Please wait a moment!||បន្ថែមសមាជិកច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
+  call_invite:
+    'Too many calls started. Please wait a moment!||ចាប់ផ្ដើមការហៅច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
+  call_signal:
+    'Too many call updates. Please wait a moment!||ការហៅផ្ញើទិន្នន័យច្រើនពេក។ សូមរង់ចាំបន្តិច!',
 };
 
 const positiveInt = (raw: string | undefined, fallback: number): number => {
