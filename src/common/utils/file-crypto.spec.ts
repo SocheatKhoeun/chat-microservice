@@ -75,7 +75,10 @@ describe('sealFile / OpenFileStream', () => {
       const plain = randomBytes(n);
       const f = await seal(plain);
       expect(f.size).toBe(encryptedSize(n, SEG));
-      expect(f.stored.includes(plain.subarray(0, Math.min(n, 64)))).toBe(false);
+      // no plaintext run in what is stored: only meaningful from 16 random bytes on (a 1-byte plaintext shows up in
+      // ~50 random ciphertext bytes about 1 time in 5, which made this spec flaky: 8 of 21 full runs)
+      const probe = n >= 16 ? plain.subarray(0, Math.min(n, 64)) : null;
+      expect(probe === null || !f.stored.includes(probe)).toBe(true);
       expect((await open(f.stored, f.wrappedKey, n)).equals(plain)).toBe(true);
     },
   );
