@@ -18,17 +18,29 @@ import { isAbsolute } from 'node:path';
  *
  * Keyring file (JSON, owner-only 0600, never in git, never in a DB backup):
  *   { "active": "<keyId>", "keys": { "<keyId>": "<base64 of 32 bytes>", ... } }
- * Rotation = add a key, make it active, restart, run the rewrap, then retire the old id once no row uses it.
+ * Rotation (CEO 2026-11-30: every 90 days, and at once on a suspected leak or when someone with key access leaves)
+ * = add a key, make it active, restart, run the rewrap, then mark the old id retired. A retired key stays in the
+ * keyring as decrypt-only; no key is ever deleted by the tool (a re-encrypt row approved by the CEO comes first).
  * Key values are never logged; logs name key ids only.
  */
 export const KEY_ID_RE = /^[a-z0-9]{1,16}$/;
 const WRAPPED_RE = /^k1\.([a-z0-9]{1,16})\.([A-Za-z0-9+/]+={0,2})$/;
 const AAD = (keyId: string) => Buffer.from(`moi-chat-dek-v1|${keyId}`);
 
+export interface KeyMeta {
+  /** ISO time the key was made */
+  created?: string;
+  /** ISO time it was retired: decrypt-only from then on, never active again */
+  retired?: string;
+}
+
 export interface MessageKeyring {
   activeId: string;
   keys: ReadonlyMap<string, Buffer>;
+  meta?: ReadonlyMap<string, KeyMeta>;
 }
+
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
 export class KeyringError extends Error {}
 
@@ -40,7 +52,7 @@ export function parseKeyring(raw: string): MessageKeyring {
   } catch {
     throw new KeyringError('keyring is not JSON');
   }
-  const d = doc as { active?: unknown; keys?: unknown };
+  const d = doc as { active?: unknown; keys?: unknown; meta?: unknown };
   if (!d || typeof d !== 'object' || typeof d.keys !== 'object' || !d.keys)
     throw new KeyringError('keyring has no keys');
   const keys = new Map<string, Buffer>();
@@ -55,7 +67,27 @@ export function parseKeyring(raw: string): MessageKeyring {
   }
   if (typeof d.active !== 'string' || !keys.has(d.active))
     throw new KeyringError('active key id is not in the keyring');
-  return { activeId: d.active, keys };
+  const meta = new Map<string, KeyMeta>();
+  if (d.meta !== undefined) {
+    if (!d.meta || typeof d.meta !== 'object')
+      throw new KeyringError('keyring meta is malformed');
+    for (const [id, v] of Object.entries(d.meta as Record<string, unknown>)) {
+      if (!keys.has(id))
+        throw new KeyringError(`meta for unknown key ${id.slice(0, 20)}`);
+      const m = (v ?? {}) as Record<string, unknown>;
+      const out: KeyMeta = {};
+      for (const f of ['created', 'retired'] as const) {
+        if (m[f] === undefined) continue;
+        if (typeof m[f] !== 'string' || !ISO_RE.test(m[f]))
+          throw new KeyringError(`key ${id} ${f} is not an ISO time`);
+        out[f] = m[f];
+      }
+      meta.set(id, out);
+    }
+  }
+  if (meta.get(d.active)?.retired)
+    throw new KeyringError(`active key ${d.active} is retired`);
+  return { activeId: d.active, keys, meta };
 }
 
 /** Reads CHAT_MESSAGE_KEYS_FILE: an absolute path to a regular file of this process's user, mode 0600 or 0400. */
@@ -146,7 +178,12 @@ export function unwrapMessageKey(
  */
 export function checkMessageKeyringAtBoot(
   env: NodeJS.ProcessEnv = process.env,
-): { mode: 'wrapped' | 'legacy'; activeId: string | null; keyIds: string[] } {
+): {
+  mode: 'wrapped' | 'legacy';
+  activeId: string | null;
+  keyIds: string[];
+  rotationDue?: boolean;
+} {
   const kr = messageKeyring(env);
   if (
     !kr &&
@@ -156,6 +193,26 @@ export function checkMessageKeyringAtBoot(
       'CHAT_MESSAGE_KEYS_REQUIRED is on but CHAT_MESSAGE_KEYS_FILE is not set',
     );
   return kr
-    ? { mode: 'wrapped', activeId: kr.activeId, keyIds: [...kr.keys.keys()] }
+    ? {
+        mode: 'wrapped',
+        activeId: kr.activeId,
+        keyIds: [...kr.keys.keys()],
+        rotationDue: (activeKeyAgeDays(kr) ?? 0) >= rotateDays(env),
+      }
     : { mode: 'legacy', activeId: null, keyIds: [] };
+}
+
+/** Days since the active key was made; null when its creation time is not recorded. */
+export function activeKeyAgeDays(
+  kr: MessageKeyring,
+  now = Date.now(),
+): number | null {
+  const c = kr.meta?.get(kr.activeId)?.created;
+  return c ? Math.floor((now - Date.parse(c)) / 86_400_000) : null;
+}
+
+/** Rotation period in days: CHAT_MESSAGE_KEY_ROTATE_DAYS (7..3650), default 90 (CEO 2026-11-30). */
+export function rotateDays(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.CHAT_MESSAGE_KEY_ROTATE_DAYS);
+  return Number.isInteger(n) && n >= 7 && n <= 3650 ? n : 90;
 }

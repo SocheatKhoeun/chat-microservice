@@ -24,7 +24,10 @@
   is logged by key id only. `CHAT_MESSAGE_KEYS_REQUIRED=on` refuses to start without a keyring.
 - `pnpm keys <init|add|status|rewrap|retire>` (after a build): create the keyring, add or rotate a key, count rows
   per key id, re-wrap old rows onto the active key (dry run unless `--apply`; only `message_key` changes, each row
-  guarded against a concurrent change) and retire a key no row uses. Key values are never printed.
+  guarded against a concurrent change) and retire a key. A retired key stays in the keyring as decrypt-only and can
+  never be made active again; the tool never deletes a key. Each key records when it was made, and chat warns at
+  boot (and `status` says `rotationDue`) once the active key is `CHAT_MESSAGE_KEY_ROTATE_DAYS` old (default 90, CEO
+  2026-11-30). Key values are never printed.
 
 ### Changed
 - One migration track: Prisma (CEO decision 3, 2026-11-29). Before this change, the live chat databases (localhost and

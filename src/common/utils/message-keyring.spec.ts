@@ -23,10 +23,12 @@ import {
 } from './message-crypto.util';
 import {
   type MessageKeyring,
+  activeKeyAgeDays,
   checkMessageKeyringAtBoot,
   loadKeyringFile,
   messageKeyId,
   parseKeyring,
+  rotateDays,
   setMessageKeyringForTest,
   unwrapMessageKey,
   wrapMessageKey,
@@ -184,6 +186,7 @@ describe('checkMessageKeyringAtBoot', () => {
       mode: 'wrapped',
       activeId: 'k1',
       keyIds: ['k1'],
+      rotationDue: false,
     });
   });
 });
@@ -207,9 +210,44 @@ describe('message-keys tool', () => {
     expect(statSync(p).mode & 0o777).toBe(0o600);
     expect(loadKeyringFile(p).keys.size).toBe(2);
     expect(() => addKey(kr, 'k1', false)).toThrow(/exists/);
-    expect(() => retireKey(kr, 'k2', 0)).toThrow(/active/);
-    expect(() => retireKey(kr, 'k1', 3)).toThrow(/3 rows/);
-    expect(retireKey(kr, 'k1', 0).keys.has('k1')).toBe(false);
+    expect(() => retireKey(kr, 'k2')).toThrow(/active/);
+    const r = retireKey(kr, 'k1', new Date('2026-11-30T00:00:00.000Z'));
+    expect(r.keys.has('k1')).toBe(true); // decrypt-only, never deleted
+    expect(r.meta?.get('k1')?.retired).toBe('2026-11-30T00:00:00.000Z');
+    expect(() => retireKey(r, 'k1')).toThrow(/already retired/);
+    writeKeyring(join(dir, 'r.json'), r);
+    const back = loadKeyringFile(join(dir, 'r.json'));
+    expect(back.meta?.get('k1')?.retired).toBe('2026-11-30T00:00:00.000Z');
+    expect(back.meta?.get('k2')?.created).toMatch(/^\d{4}-/);
+    // a retired key may not be made active again
+    const bad = JSON.parse(serializeKeyring(r)) as { active: string };
+    bad.active = 'k1';
+    expect(() => parseKeyring(JSON.stringify(bad))).toThrow(/retired/);
+  });
+  it('rotation age: 90 days by default, CHAT_MESSAGE_KEY_ROTATE_DAYS within 7..3650', () => {
+    const now = Date.parse('2026-11-30T00:00:00Z');
+    const kr = addKey(ring('k1'), 'k2', true, new Date('2026-09-01T00:00:00Z'));
+    expect(activeKeyAgeDays(kr, now)).toBe(90);
+    expect(activeKeyAgeDays(ring('k1'), now)).toBeNull();
+    expect(rotateDays({})).toBe(90);
+    expect(rotateDays({ CHAT_MESSAGE_KEY_ROTATE_DAYS: '30' })).toBe(30);
+    expect(rotateDays({ CHAT_MESSAGE_KEY_ROTATE_DAYS: '1' })).toBe(90);
+    expect(() =>
+      parseKeyring(
+        JSON.stringify({
+          ...JSON.parse(serializeKeyring(kr)),
+          meta: { k9: {} },
+        }),
+      ),
+    ).toThrow(/unknown key/);
+    expect(() =>
+      parseKeyring(
+        JSON.stringify({
+          ...JSON.parse(serializeKeyring(kr)),
+          meta: { k2: { created: 'yesterday' } },
+        }),
+      ),
+    ).toThrow(/ISO/);
   });
   it('rewrap moves legacy and old-key rows to the active key, guarded per row; dry run writes nothing', async () => {
     const old = ring('k1');

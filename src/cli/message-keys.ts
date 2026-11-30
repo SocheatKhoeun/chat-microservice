@@ -13,7 +13,10 @@ import { PrismaService } from '../core/services/prisma/prisma.service';
 import {
   KEY_ID_RE,
   KeyringError,
+  type KeyMeta,
   type MessageKeyring,
+  activeKeyAgeDays,
+  rotateDays,
   loadKeyringFile,
   messageKeyId,
   parseKeyring,
@@ -28,7 +31,8 @@ import {
  *   status                           rows per key id (legacy = unwrapped) in the chat database
  *   rewrap [--apply] [--batch N]     re-wrap every message key that is not on the active key (dry run by default);
  *                                    only message_key changes, never the ciphertext; one row at a time, guarded
- *   retire --id <keyId>              remove a key that is not active and that no row uses any more
+ *   retire --id <keyId>              mark a key that is not active as retired: decrypt-only, kept in the keyring
+ *                                    (the tool never deletes a key; CEO 2026-11-30)
  * The keyring path is CHAT_MESSAGE_KEYS_FILE.
  */
 type Args = {
@@ -71,8 +75,13 @@ function keyringPath(): string {
 
 export function serializeKeyring(kr: MessageKeyring): string {
   const keys: Record<string, string> = {};
-  for (const [id, k] of kr.keys) keys[id] = k.toString('base64');
-  return JSON.stringify({ active: kr.activeId, keys }, null, 2) + '\n';
+  const meta: Record<string, KeyMeta> = {};
+  for (const [id, k] of kr.keys) {
+    keys[id] = k.toString('base64');
+    const m = kr.meta?.get(id);
+    if (m && (m.created || m.retired)) meta[id] = { ...m };
+  }
+  return JSON.stringify({ active: kr.activeId, keys, meta }, null, 2) + '\n';
 }
 
 /** Writes 0600 through a temp file + rename, so a crash never leaves half a keyring. */
@@ -93,28 +102,33 @@ export function addKey(
   kr: MessageKeyring,
   id: string,
   activate: boolean,
+  now = new Date(),
 ): MessageKeyring {
   if (kr.keys.has(id)) throw new KeyringError(`key ${id} already exists`);
   const keys = new Map(kr.keys);
   keys.set(id, randomBytes(32));
-  return { activeId: activate ? id : kr.activeId, keys };
+  const meta = new Map(kr.meta ?? []);
+  meta.set(id, { created: now.toISOString() });
+  return { activeId: activate ? id : kr.activeId, keys, meta };
 }
 
+/** Marks a key retired (decrypt-only). It stays in the keyring; rows that still use it keep reading. */
 export function retireKey(
   kr: MessageKeyring,
   id: string,
-  rowsUsing: number,
+  now = new Date(),
 ): MessageKeyring {
   if (!kr.keys.has(id))
     throw new KeyringError(`key ${id} is not in the keyring`);
-  if (kr.activeId === id) throw new KeyringError(`key ${id} is active`);
-  if (rowsUsing > 0)
+  if (kr.activeId === id)
     throw new KeyringError(
-      `${rowsUsing} rows still use key ${id}: run rewrap --apply first`,
+      `key ${id} is active: add and activate a new key first`,
     );
-  const keys = new Map(kr.keys);
-  keys.delete(id);
-  return { activeId: kr.activeId, keys };
+  const meta = new Map(kr.meta ?? []);
+  const m = meta.get(id) ?? {};
+  if (m.retired) throw new KeyringError(`key ${id} is already retired`);
+  meta.set(id, { ...m, retired: now.toISOString() });
+  return { activeId: kr.activeId, keys: kr.keys, meta };
 }
 
 async function counts(db: PrismaService): Promise<Record<string, number>> {
@@ -194,6 +208,7 @@ async function main() {
     writeKeyring(path, {
       activeId: a.id!,
       keys: new Map([[a.id!, randomBytes(32)]]),
+      meta: new Map([[a.id!, { created: new Date().toISOString() }]]),
     });
     console.log(
       `keyring created with active key ${a.id} (0600). Back it up now: see the P1c escrow plan.`,
@@ -217,6 +232,11 @@ async function main() {
         JSON.stringify({
           active: kr.activeId,
           keyIds: [...kr.keys.keys()],
+          retired: [...(kr.meta ?? new Map<string, KeyMeta>())]
+            .filter(([, m]) => m.retired)
+            .map(([id]) => id),
+          activeAgeDays: activeKeyAgeDays(kr),
+          rotationDue: (activeKeyAgeDays(kr) ?? 0) >= rotateDays(),
           rows: await counts(db),
         }),
       );
@@ -227,9 +247,9 @@ async function main() {
       );
     } else if (a.cmd === 'retire') {
       const used = (await counts(db))[a.id!] ?? 0;
-      writeKeyring(path, retireKey(kr, a.id!, used));
+      writeKeyring(path, retireKey(kr, a.id!));
       console.log(
-        `key ${a.id} retired. Back up the keyring again; keep the old backup until the next restore drill.`,
+        `key ${a.id} retired (decrypt-only, ${used} rows still use it; run rewrap --apply to move them). Back up the keyring again.`,
       );
     }
   } finally {

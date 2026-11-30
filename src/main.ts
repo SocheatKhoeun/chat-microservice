@@ -9,6 +9,10 @@ async function bootstrap() {
   // P1c: a bad keyring stops chat before it serves; key ids only in the log
   const keys = checkMessageKeyringAtBoot();
   const keyLog = new Logger('MessageKeys');
+  if (keys.rotationDue)
+    keyLog.warn(
+      `message key ${keys.activeId} is due for rotation (pnpm keys add --id <new> --activate)`,
+    );
   if (keys.mode === 'wrapped')
     keyLog.log(
       `message keys wrapped with ${keys.activeId} (keyring: ${keys.keyIds.join(', ')})`,
