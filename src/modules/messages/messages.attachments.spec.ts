@@ -68,6 +68,16 @@ const fail = async (p: Promise<unknown>) => {
   return [e.getStatus(), (e.getResponse() as { code: string }).code];
 };
 
+/** P2: an attachment sent without media hints stores the defaults. */
+const NO_META = {
+  is_voice: false,
+  size: null,
+  width: null,
+  height: null,
+  duration_ms: null,
+  waveform: null,
+};
+
 describe('MessagesService attachments (P0c)', () => {
   it('stores the proof url and the folder type, ignoring the client type', async () => {
     const { svc, create } = make();
@@ -78,7 +88,7 @@ describe('MessagesService attachments (P0c)', () => {
       dto([{ file_url: p, file_type: attachment_type.image }]),
     );
     expect(create.mock.calls[0][0].data.attachments).toEqual({
-      create: [{ file_url: p, file_type: 'file' }],
+      create: [{ file_url: p, file_type: 'file', ...NO_META }],
     });
   });
 

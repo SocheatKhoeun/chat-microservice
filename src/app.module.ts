@@ -12,6 +12,7 @@ import { BlocksModule } from './modules/blocks/blocks.module';
 import { FoldersModule } from './modules/folders/folders.module';
 import { TopicsModule } from './modules/topics/topics.module';
 import { HealthModule } from './modules/health/health.module';
+import { PersonalModule } from './modules/personal/personal.module';
 import { RequestLogMiddleware } from './common/middleware/request-log.middleware';
 
 @Module({
@@ -27,6 +28,7 @@ import { RequestLogMiddleware } from './common/middleware/request-log.middleware
     FoldersModule,
     TopicsModule,
     HealthModule,
+    PersonalModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -15,6 +15,8 @@ export const RATE_DEFAULTS = {
   send: { limit: 20, windowS: 10 },
   search: { limit: 20, windowS: 60 },
   invite: { limit: 10, windowS: 60 },
+  // P2 Saved/Drafts writes (a draft is saved while typing, debounced by the client)
+  personal: { limit: 60, windowS: 60 },
 } as const;
 
 export type RateAction = keyof typeof RATE_DEFAULTS;
@@ -23,6 +25,8 @@ export const RATE_LIMITED_MESSAGE: Record<RateAction, string> = {
   send: 'You are sending messages too fast. Please wait a moment!||អ្នកផ្ញើសារលឿនពេក។ សូមរង់ចាំបន្តិច!',
   search:
     'Too many searches. Please wait a moment!||ស្វែងរកច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
+  personal:
+    'Too many changes. Please wait a moment!||ផ្លាស់ប្ដូរច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
   invite:
     'Too many members added. Please wait a moment!||បន្ថែមសមាជិកច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
 };

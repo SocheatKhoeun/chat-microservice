@@ -21,19 +21,19 @@ model settings {
 }
 
 model oauth_clients {
-  id            Int      @id @default(autoincrement())
-  client_id     String   @unique
-  client_secret String
-  grant_type_id Int
-  is_disabled   Boolean  @default(false)
+  id                        Int      @id @default(autoincrement())
+  client_id                 String   @unique
+  client_secret             String
+  grant_type_id             Int
+  is_disabled               Boolean  @default(false)
   // sec-oms-11d: ON -> this client's users start a first chat only via the trusted server routes
-  first_contact_server_only Boolean @default(false)
+  first_contact_server_only Boolean  @default(false)
   // sec-chat-token (b): ON -> /v1/auth/login and v1/server/* only from server_ip_allowlist (empty = refused)
-  login_server_only Boolean @default(false)
+  login_server_only         Boolean  @default(false)
   // sec-chat-token (b): optional source IPs / CIDRs (comma or space separated) for login + server routes
-  server_ip_allowlist String? @db.VarChar(1024)
-  created_at    DateTime @default(now())
-  updated_at    DateTime @updatedAt
+  server_ip_allowlist       String?  @db.VarChar(1024)
+  created_at                DateTime @default(now())
+  updated_at                DateTime @updatedAt
 
   grant_type oauth_client_grant_types @relation(fields: [grant_type_id], references: [id])
   users      users[]
@@ -81,6 +81,9 @@ model users {
 
   topics_created conversation_topics[]
 
+  message_saves       message_saves[]
+  conversation_drafts conversation_drafts[]
+
   @@map("users")
 }
 
@@ -107,6 +110,8 @@ model conversations {
   topics       conversation_topics[]
   mentions     message_mentions[]
 
+  drafts conversation_drafts[]
+
   @@map("conversations")
 }
 
@@ -119,12 +124,12 @@ model conversation_members {
   joined_at       DateTime                  @default(now())
   left_at         DateTime?
 
-  is_muted    Boolean   @default(false)
+  is_muted          Boolean   @default(false)
   // Pb1 (CEO 2026-11-30): a mention wakes a muted group unless this is on ("mute mentions too", default off)
-  is_mentions_muted Boolean @default(false)
-  is_archived Boolean   @default(false)
-  is_pinned   Boolean   @default(false)
-  pinned_at   DateTime?
+  is_mentions_muted Boolean   @default(false)
+  is_archived       Boolean   @default(false)
+  is_pinned         Boolean   @default(false)
+  pinned_at         DateTime?
 
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
@@ -173,6 +178,7 @@ model messages {
   deliveries      message_deliveries[]
   attachments     message_attachments[]
   mentions        message_mentions[]
+  saves           message_saves[]
 
   @@index([conversation_id, id])
   @@index([topic_id, id])
@@ -256,6 +262,16 @@ model message_attachments {
   file_url   String @db.VarChar(255)
   file_type  String @db.VarChar(255)
 
+  /// P2 media metadata (messages-telegram, CEO Yes D1-D5), all display hints from the sender's client except
+  /// thumb_url (server-made thumbnails, later): a voice note is an audio file with is_voice.
+  is_voice    Boolean @default(false)
+  size        Int?
+  width       Int?
+  height      Int?
+  duration_ms Int?
+  waveform    Bytes?  @db.VarBinary(64)
+  thumb_url   String? @db.VarChar(255)
+
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
 
@@ -299,6 +315,44 @@ model conversation_topics {
 
   @@index([conversation_id, status])
   @@map("conversation_topics")
+}
+
+/// P2 Saved (messages-telegram, CEO Yes D1-D5): a user's bookmark of a message. The row goes with the message;
+/// the list shows only messages of conversations the user is still a member of.
+model message_saves {
+  id         Int      @id @default(autoincrement())
+  user_id    String   @db.VarChar(255)
+  message_id Int
+  created_at DateTime @default(now())
+
+  user    users    @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  message messages @relation(fields: [message_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, message_id])
+  @@index([user_id, id])
+  @@index([message_id])
+  @@map("message_saves")
+}
+
+/// P2 Drafts: one unsent draft per user, conversation and topic (topic_id 0 = no topic, so the unique key holds),
+/// encrypted at rest like messages; synced to the user's other devices.
+model conversation_drafts {
+  id                  Int      @id @default(autoincrement())
+  user_id             String   @db.VarChar(255)
+  conversation_id     Int
+  topic_id            Int      @default(0)
+  draft_content       String   @db.Text
+  draft_key           String   @db.VarChar(255)
+  reply_to_message_id Int?
+  created_at          DateTime @default(now())
+  updated_at          DateTime @default(now()) @updatedAt
+
+  user         users         @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  conversation conversations @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, conversation_id, topic_id])
+  @@index([conversation_id])
+  @@map("conversation_drafts")
 }
 
 model conversation_folders {

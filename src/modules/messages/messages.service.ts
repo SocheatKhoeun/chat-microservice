@@ -50,6 +50,48 @@ import {
   encryptMessageContent,
 } from '../../common/utils/message-crypto.util';
 
+type ResolvedAttachment = {
+  file_url: string;
+  file_type: string;
+  is_voice: boolean;
+  size: number | null;
+  width: number | null;
+  height: number | null;
+  duration_ms: number | null;
+  waveform: Uint8Array<ArrayBuffer> | null;
+};
+
+/**
+ * P2: the client's media hints for one attachment (DTO-validated). is_voice and the waveform stay only on audio;
+ * width/height only on image/video; duration only on audio/video. thumb_url is never taken from the client.
+ */
+export function attachmentMeta(
+  a: {
+    is_voice?: boolean;
+    size?: number;
+    width?: number;
+    height?: number;
+    duration_ms?: number;
+    waveform?: string;
+  },
+  fileType: string,
+): Omit<ResolvedAttachment, 'file_url' | 'file_type'> {
+  const audio = fileType === 'audio';
+  const visual = fileType === 'image' || fileType === 'video';
+  const wave = audio && a.waveform ? Buffer.from(a.waveform, 'base64') : null;
+  return {
+    is_voice: audio && a.is_voice === true,
+    size: a.size ?? null,
+    width: visual ? (a.width ?? null) : null,
+    height: visual ? (a.height ?? null) : null,
+    duration_ms: audio || fileType === 'video' ? (a.duration_ms ?? null) : null,
+    waveform:
+      wave && wave.length >= 1 && wave.length <= 64
+        ? new Uint8Array(wave)
+        : null,
+  };
+}
+
 /** P0 search bounds: max rows decrypted per call, max results per page. */
 export const SEARCH_SCAN_MAX = 2000;
 export const SEARCH_LIMIT_MAX = 50;
@@ -191,10 +233,10 @@ export class MessagesService {
   private async resolveAttachments(
     senderId: string,
     input: SendMessageDto['attachments'],
-  ): Promise<{ file_url: string; file_type: string }[]> {
+  ): Promise<ResolvedAttachment[]> {
     if (!input?.length) return [];
     const key = uploadProofKey(await this.settingService.getSecret());
-    const out: { file_url: string; file_type: string }[] = [];
+    const out: ResolvedAttachment[] = [];
     for (const a of input) {
       const r = verifyUploadPath(key, senderId, a?.file_url);
       if (!r.ok) {
@@ -211,7 +253,11 @@ export class MessagesService {
           ? new ForbiddenException({ statusCode: 403, ...body })
           : new BadRequestException({ statusCode: 400, ...body });
       }
-      out.push({ file_url: r.fileUrl, file_type: r.fileType });
+      out.push({
+        file_url: r.fileUrl,
+        file_type: r.fileType,
+        ...attachmentMeta(a, r.fileType),
+      });
     }
     const urls = out.map((a) => a.file_url);
     const used =
@@ -833,6 +879,14 @@ export class MessagesService {
               create: source.attachments.map((a) => ({
                 file_url: a.file_url,
                 file_type: a.file_type,
+                // P2: a forward keeps the media metadata
+                is_voice: a.is_voice,
+                size: a.size,
+                width: a.width,
+                height: a.height,
+                duration_ms: a.duration_ms,
+                waveform: a.waveform,
+                thumb_url: a.thumb_url,
               })),
             }
           : undefined,
