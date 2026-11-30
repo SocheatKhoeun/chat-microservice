@@ -135,7 +135,7 @@ export class MessagesService {
       },
     });
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new MessageResponseDto(created, baseUrl);
     this.broadcastToConversation(conversation, 'message:new', response);
 
@@ -281,7 +281,7 @@ export class MessagesService {
     const next_cursor =
       found.length === limit ? found[found.length - 1].id : null;
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const data = found.map(
       (message) => new MessageResponseDto(message, baseUrl),
     );
@@ -358,7 +358,7 @@ export class MessagesService {
     const next_cursor =
       found.length === limit ? found[found.length - 1].id : null;
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const data = found.map(
       (message) => new MessageResponseDto(message, baseUrl),
     );
@@ -500,7 +500,7 @@ export class MessagesService {
       },
     });
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new MessageResponseDto(updated, baseUrl);
     this.broadcastToConversation(conversation, 'message:pinned', response);
 
@@ -554,7 +554,7 @@ export class MessagesService {
       take: 100,
     });
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const data = found.map(
       (message) => new MessageResponseDto(message, baseUrl),
     );
@@ -603,7 +603,7 @@ export class MessagesService {
       },
     });
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new MessageResponseDto(updated, baseUrl);
     this.broadcastToConversation(conversation, 'message:edited', response);
 
@@ -710,7 +710,7 @@ export class MessagesService {
       },
     });
 
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new MessageResponseDto(created, baseUrl);
     this.broadcastToConversation(targetConversation, 'message:new', response);
 

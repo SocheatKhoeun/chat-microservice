@@ -25,7 +25,10 @@ import { isAbsolute } from 'node:path';
  */
 export const KEY_ID_RE = /^[a-z0-9]{1,16}$/;
 const WRAPPED_RE = /^k1\.([a-z0-9]{1,16})\.([A-Za-z0-9+/]+={0,2})$/;
-const AAD = (keyId: string) => Buffer.from(`moi-chat-dek-v1|${keyId}`);
+/** What a wrapped key protects: a message's text (dek) or a stored file (fek, P1d). Bound into the wrap. */
+export type WrapPurpose = 'dek' | 'fek';
+const AAD = (keyId: string, purpose: WrapPurpose = 'dek') =>
+  Buffer.from(`moi-chat-${purpose}-v1|${keyId}`);
 
 export interface KeyMeta {
   /** ISO time the key was made */
@@ -131,11 +134,15 @@ export function setMessageKeyringForTest(k: MessageKeyring | null | undefined) {
   current = k;
 }
 
-export function wrapMessageKey(dek: Buffer, kr: MessageKeyring): string {
+export function wrapMessageKey(
+  dek: Buffer,
+  kr: MessageKeyring,
+  purpose: WrapPurpose = 'dek',
+): string {
   const kek = kr.keys.get(kr.activeId)!;
   const iv = randomBytes(12);
   const c = createCipheriv('aes-256-gcm', kek, iv);
-  c.setAAD(AAD(kr.activeId));
+  c.setAAD(AAD(kr.activeId, purpose));
   const wrapped = Buffer.concat([c.update(dek), c.final()]);
   return `k1.${kr.activeId}.${Buffer.concat([iv, c.getAuthTag(), wrapped]).toString('base64')}`;
 }
@@ -152,6 +159,7 @@ export function messageKeyId(stored: string): string | null {
 export function unwrapMessageKey(
   stored: string,
   kr: MessageKeyring | null,
+  purpose: WrapPurpose = 'dek',
 ): Buffer {
   const m = WRAPPED_RE.exec(stored);
   if (!m) {
@@ -166,7 +174,7 @@ export function unwrapMessageKey(
   if (data.length !== 60)
     throw new KeyringError('wrapped message key is malformed');
   const d = createDecipheriv('aes-256-gcm', kek, data.subarray(0, 12));
-  d.setAAD(AAD(m[1]));
+  d.setAAD(AAD(m[1], purpose));
   d.setAuthTag(data.subarray(12, 28));
   return Buffer.concat([d.update(data.subarray(28)), d.final()]);
 }

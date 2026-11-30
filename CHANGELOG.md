@@ -29,6 +29,18 @@
   boot (and `status` says `rotationDue`) once the active key is `CHAT_MESSAGE_KEY_ROTATE_DAYS` old (default 90, CEO
   2026-11-30). Key values are never printed.
 
+- Stored files are encrypted too (CEO 2026-11-30, P1d). With a keyring and `CHAT_PUBLIC_URL` set, each upload gets
+  its own random key, wrapped by the active keyring key like a message key, and is stored as MCF1: AES-256-GCM in
+  64 KiB segments, written and read one segment at a time, so a big file is never decrypted whole in memory. The
+  bucket sees only ciphertext (`application/octet-stream`); the wrapped key, type, name and size ride in the object's
+  metadata (no schema change). `file_url` now points at chat's own `GET /api/v1/attachments/f/<ticket>/<path>`: the
+  ticket names the viewer and lasts 1-2 h (the same within an hour, so client caches keep working), and on every open
+  chat checks that the viewer uploaded it or is still a member of a conversation holding it in a message that is not
+  deleted. Range requests (video seeking) decrypt only the segments they need. Any refusal is the same 404; a key id
+  missing from the keyring is 503 `FILE_KEY_UNAVAILABLE`. Older plain objects are still served as stored. Chat has
+  no server-made thumbnails or previews; any later one must be written through the same sealed path. Without
+  `CHAT_PUBLIC_URL` nothing changes (bucket URLs, plain files).
+
 ### Changed
 - One migration track: Prisma (CEO decision 3, 2026-11-29). Before this change, the live chat databases (localhost and
   the vox UAT host) were checked: both have the same 18 `_prisma_migrations` rows, no Drizzle journal, and the same

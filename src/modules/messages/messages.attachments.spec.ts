@@ -40,8 +40,10 @@ function make(usedUrls: string[] = []) {
     {
       getSecret: jest.fn().mockResolvedValue(SECRET),
       getS3PublicUrl: jest.fn().mockResolvedValue('http://s3'),
+      getFileBaseUrl: jest.fn().mockResolvedValue('http://s3'),
     } as never,
     {
+      assertNotPendingRequester: jest.fn(),
       assertMembership: jest.fn().mockResolvedValue({
         id: 7,
         hash: 'c',

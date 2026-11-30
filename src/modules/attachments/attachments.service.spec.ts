@@ -1,3 +1,4 @@
+import type { PrismaService } from '../../core/services/prisma/prisma.service';
 import {
   HttpException,
   Logger,
@@ -39,10 +40,13 @@ const clean: UploadScanner = {
   scan: () => Promise.resolve({ verdict: 'clean' }),
 };
 const make = (scanner: UploadScanner | null = clean) => {
-  const svc = new AttachmentsService({
-    getS3Settings: jest.fn().mockResolvedValue(S3),
-    getSecret: jest.fn().mockResolvedValue('test-secret'),
-  } as unknown as SettingService);
+  const svc = new AttachmentsService(
+    {
+      getS3Settings: jest.fn().mockResolvedValue(S3),
+      getSecret: jest.fn().mockResolvedValue('test-secret'),
+    } as unknown as SettingService,
+    {} as unknown as PrismaService,
+  );
   svc.scanner = scanner;
   svc.unscannedAllowed = false;
   return svc;
@@ -73,13 +77,16 @@ describe('AttachmentsService storage errors', () => {
   });
 
   it('settings not configured pass through as 503', async () => {
-    const s = new AttachmentsService({
-      getS3Settings: jest
-        .fn()
-        .mockRejectedValue(
-          new ServiceUnavailableException({ code: 'STORAGE_NOT_CONFIGURED' }),
-        ),
-    } as unknown as SettingService);
+    const s = new AttachmentsService(
+      {
+        getS3Settings: jest
+          .fn()
+          .mockRejectedValue(
+            new ServiceUnavailableException({ code: 'STORAGE_NOT_CONFIGURED' }),
+          ),
+      } as unknown as SettingService,
+      {} as unknown as PrismaService,
+    );
     s.scanner = clean;
     expect(await code(s.upload(PNG, 'a.png', 'image/png', 'user-a'))).toBe(
       'STORAGE_NOT_CONFIGURED',

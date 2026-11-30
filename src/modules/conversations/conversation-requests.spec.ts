@@ -104,7 +104,8 @@ function harness(convs: Conv[] = []) {
     calls: { create: jest.fn(async () => writes.push('calls.create')) },
   };
   prisma.$transaction = jest.fn(async (fn: any) => fn(prisma));
-  const setting: any = { getS3PublicUrl: jest.fn(async () => 'https://s3') };
+  const setting: any = { getS3PublicUrl: jest.fn(async () => 'https://s3'),
+      getFileBaseUrl: jest.fn(async () => 'https://s3') };
   const events: any = {
     safeBroadcast: jest.fn((fn: () => void) => fn()),
     notifyUser: jest.fn(),

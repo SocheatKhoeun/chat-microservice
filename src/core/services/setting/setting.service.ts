@@ -4,6 +4,11 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  chatPublicUrl,
+  fileTicketKey,
+  signFileTicket,
+} from '../../../common/utils/file-ticket.util';
 
 /**
  * A feature whose settings are missing is switched off on this deployment, not broken: callers get
@@ -151,6 +156,21 @@ export class SettingService {
         100,
       ),
     };
+  }
+
+  /**
+   * P1d: the base every attachment path is appended to, for this viewer. With CHAT_PUBLIC_URL set it is chat's own
+   * download route with a viewer ticket (chat decrypts and checks access on each open); without it, the bucket URL
+   * as before.
+   */
+  async getFileBaseUrl(viewerId: string): Promise<string> {
+    const pub = chatPublicUrl();
+    if (!pub) return this.getS3PublicUrl();
+    const ticket = signFileTicket(
+      fileTicketKey(await this.getSecret()),
+      viewerId,
+    );
+    return `${pub}/api/v1/attachments/f/${ticket}`;
   }
 
   async getS3PublicUrl() {

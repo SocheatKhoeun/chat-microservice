@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  NotFoundException,
   InternalServerErrorException,
   Logger,
   ServiceUnavailableException,
@@ -8,7 +9,33 @@ import {
   UnsupportedMediaTypeException,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import type { Readable } from 'node:stream';
 import { Client as MinioClient } from 'minio';
+import { PrismaService } from '../../core/services/prisma/prisma.service';
+import {
+  FILE_HEADER_LEN,
+  META_DISPOSITION,
+  META_KEY,
+  META_MIME,
+  META_SIZE,
+  OpenFileStream,
+  type PlainRange,
+  fileKey,
+  parseHeader,
+  parseRange,
+  sealFile,
+  sealedRange,
+} from '../../common/utils/file-crypto';
+import {
+  SERVED_PATH_RE,
+  chatPublicUrl,
+  fileTicketKey,
+  verifyFileTicket,
+} from '../../common/utils/file-ticket.util';
+import {
+  messageKeyId,
+  messageKeyring,
+} from '../../common/utils/message-keyring';
 import {
   SettingService,
   notConfigured,
@@ -18,6 +45,7 @@ import { contentDisposition, refineMediaKind, sniffFile } from './file-sniff';
 import {
   signUploadPath,
   uploadProofKey,
+  verifyUploadPath,
 } from '../../common/utils/upload-proof.util';
 import {
   ClamdScanner,
@@ -48,7 +76,21 @@ export class AttachmentsService {
   })();
   unscannedAllowed = allowUnscanned();
 
-  constructor(private readonly settingService: SettingService) {}
+  private readonly fileLog = new Logger('ChatFiles');
+
+  constructor(
+    private readonly settingService: SettingService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  /**
+   * P1d: new files are stored encrypted when this host has a keyring (CHAT_MESSAGE_KEYS_FILE) and serves files
+   * itself (CHAT_PUBLIC_URL); otherwise as before. Specs replace it.
+   */
+  encryptFiles = (() => {
+    const kr = messageKeyring();
+    return kr && chatPublicUrl() ? kr : null;
+  })();
 
   /**
    * P0d: every upload is scanned before it is stored, so a refused file is never in storage (nothing to delete).
@@ -189,16 +231,34 @@ export class AttachmentsService {
     const path = signUploadPath(key, uploaderId, fileType, type.ext);
 
     try {
-      await this.s3Client.putObject(
-        this.bucketName,
-        path,
-        buffer,
-        buffer.length,
-        {
-          'Content-Type': type.mime,
-          'Content-Disposition': contentDisposition(type, originalName),
-        },
-      );
+      const disposition = contentDisposition(type, originalName);
+      if (this.encryptFiles) {
+        // P1d: the bucket only ever sees ciphertext; type, name and size ride in metadata for chat's own download
+        const sealed = sealFile(buffer, this.encryptFiles);
+        await this.s3Client.putObject(
+          this.bucketName,
+          path,
+          sealed.body,
+          sealed.size,
+          {
+            'Content-Type': 'application/octet-stream',
+            [META_KEY]: sealed.wrappedKey,
+            [META_SIZE]: String(buffer.length),
+            [META_MIME]: type.mime,
+            [META_DISPOSITION]: disposition,
+          },
+        );
+      } else
+        await this.s3Client.putObject(
+          this.bucketName,
+          path,
+          buffer,
+          buffer.length,
+          {
+            'Content-Type': type.mime,
+            'Content-Disposition': disposition,
+          },
+        );
     } catch (error) {
       console.log(error);
       throw new InternalServerErrorException(
@@ -211,4 +271,149 @@ export class AttachmentsService {
       file_type: fileType,
     });
   }
+
+  /**
+   * P1d: may this viewer open this stored file now? Its own upload (the signed path names the uploader), or a file in
+   * a message that is not deleted, in a conversation the viewer has not left. Checked on every open.
+   */
+  async mayOpen(viewerId: string, path: string): Promise<boolean> {
+    const own = verifyUploadPath(
+      uploadProofKey(await this.settingService.getSecret()),
+      viewerId,
+      path,
+    );
+    if (own.ok || own.code === 'ATTACHMENT_EXPIRED') return true;
+    const hit = await this.prisma.message_attachments.findFirst({
+      where: {
+        file_url: path,
+        message: {
+          deleted_at: null,
+          conversation: {
+            members: { some: { user_id: viewerId, left_at: null } },
+          },
+        },
+      },
+      select: { id: true },
+    });
+    return !!hit;
+  }
+
+  /**
+   * P1d download: GET v1/attachments/f/<ticket>/<path>. Every refusal is the same 404, so a guess learns nothing.
+   * Encrypted objects are decrypted segment by segment as they stream (Range for seeking); older plain objects are
+   * streamed as they are.
+   */
+  async open(
+    ticket: string,
+    path: string,
+    rangeHeader: string | undefined,
+  ): Promise<OpenedFile> {
+    const notFound = () =>
+      new NotFoundException({
+        statusCode: 404,
+        code: 'FILE_NOT_FOUND',
+        message: 'File not found!||រកមិនឃើញឯកសារទេ!',
+      });
+    const viewer = verifyFileTicket(
+      fileTicketKey(await this.settingService.getSecret()),
+      ticket,
+    );
+    if (!viewer || !SERVED_PATH_RE.test(path)) throw notFound();
+    if (!(await this.mayOpen(viewer, path))) {
+      this.fileLog.warn(
+        JSON.stringify({
+          event: 'chat.file.denied',
+          user: viewer,
+          folder: path.split('/')[1],
+        }),
+      );
+      throw notFound();
+    }
+    await this.initS3();
+    let stat: Awaited<ReturnType<MinioClient['statObject']>>;
+    try {
+      stat = await this.s3Client.statObject(this.bucketName, path);
+    } catch {
+      throw notFound();
+    }
+    const meta = stat.metaData as Record<string, string | undefined>;
+    const wrapped = meta[META_KEY];
+    const size = wrapped ? Number(meta[META_SIZE]) : stat.size;
+    if (!Number.isSafeInteger(size) || size < 1) throw notFound();
+    const range = parseRange(rangeHeader, size);
+    if (range === 'bad') return { status: 416, size, headers: {}, body: null };
+    const r: PlainRange = range ?? { start: 0, end: size - 1 };
+    const headers: Record<string, string> = {
+      'Content-Type':
+        (wrapped ? meta[META_MIME] : meta['content-type']) ??
+        'application/octet-stream',
+      'Content-Disposition':
+        (wrapped ? meta[META_DISPOSITION] : meta['content-disposition']) ??
+        'attachment',
+      'Content-Length': String(r.end - r.start + 1),
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'private, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Referrer-Policy': 'no-referrer',
+    };
+    if (range) headers['Content-Range'] = `bytes ${r.start}-${r.end}/${size}`;
+    const status = range ? 206 : 200;
+
+    if (!wrapped) {
+      const body = await this.s3Client.getPartialObject(
+        this.bucketName,
+        path,
+        r.start,
+        r.end - r.start + 1,
+      );
+      return { status, size, headers, body };
+    }
+    let key: Buffer;
+    try {
+      key = fileKey(wrapped, messageKeyring());
+    } catch (e) {
+      this.fileLog.error(
+        JSON.stringify({
+          event: 'chat.file.key_unavailable',
+          keyId: messageKeyId(wrapped) ?? 'malformed',
+          reason: e instanceof Error ? e.message : 'error',
+        }),
+      );
+      throw new ServiceUnavailableException({
+        statusCode: 503,
+        code: 'FILE_KEY_UNAVAILABLE',
+        message:
+          'This file cannot be opened right now.||មិនអាចបើកឯកសារនេះបានទេពេលនេះ។',
+      });
+    }
+    const headStream = await this.s3Client.getPartialObject(
+      this.bucketName,
+      path,
+      0,
+      FILE_HEADER_LEN,
+    );
+    const head: Buffer[] = [];
+    for await (const c of headStream) head.push(c as Buffer);
+    const h = parseHeader(Buffer.concat(head));
+    const sr = sealedRange(r, size, h.segment);
+    const sealed = await this.s3Client.getPartialObject(
+      this.bucketName,
+      path,
+      sr.offset,
+      sr.length,
+    );
+    const body = sealed.pipe(
+      new OpenFileStream(key, h, size, sr.first, sr.last, r),
+    );
+    sealed.on('error', (e) => body.destroy(e));
+    return { status, size, headers, body };
+  }
+}
+
+export interface OpenedFile {
+  status: 200 | 206 | 416;
+  size: number;
+  headers: Record<string, string>;
+  body: Readable | null;
 }

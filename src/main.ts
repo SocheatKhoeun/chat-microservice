@@ -4,6 +4,7 @@ import { AppModule } from './app.module';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { checkMessageKeyringAtBoot } from './common/utils/message-keyring';
+import { chatPublicUrl } from './common/utils/file-ticket.util';
 
 async function bootstrap() {
   // P1c: a bad keyring stops chat before it serves; key ids only in the log
@@ -20,6 +21,16 @@ async function bootstrap() {
   else
     keyLog.warn(
       'no CHAT_MESSAGE_KEYS_FILE: new message keys are stored unwrapped in the database (legacy)',
+    );
+
+  // P1d: files are encrypted and served by chat only when it has a keyring and CHAT_PUBLIC_URL
+  if (!chatPublicUrl())
+    keyLog.warn(
+      'no CHAT_PUBLIC_URL: file links point at the storage bucket and new files are stored unencrypted',
+    );
+  else if (keys.mode === 'wrapped')
+    keyLog.log(
+      'files are stored encrypted and served by chat (/api/v1/attachments/f)',
     );
 
   const app = await NestFactory.create(AppModule);

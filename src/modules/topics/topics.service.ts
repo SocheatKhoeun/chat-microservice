@@ -71,7 +71,7 @@ export class TopicsService {
         deliveries: true,
       },
     });
-    const baseUrl = await this.settingService.getS3PublicUrl();
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const lastByTopic = new Map(
       lastMessages.map((message) => [
         message.topic_id,
