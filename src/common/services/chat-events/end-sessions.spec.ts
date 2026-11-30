@@ -98,10 +98,11 @@ describe('sessionRecheckSeconds', () => {
 
 describe('ChatGateway.recheckSockets', () => {
   const gw = (answers: Record<string, string>) => {
-    const g = Object.create(ChatGateway.prototype) as ChatGateway & {
+    const g = Object.create(ChatGateway.prototype) as unknown as {
       sessionCheck: { check: jest.Mock };
       logger: Logger;
       rechecking: boolean;
+      recheckSockets: ChatGateway['recheckSockets'];
     };
     g.sessionCheck = {
       check: jest.fn(async (_u: string, sid?: string) => answers[sid ?? '']),
