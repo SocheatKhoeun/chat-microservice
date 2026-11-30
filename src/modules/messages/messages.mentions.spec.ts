@@ -55,9 +55,9 @@ function make({
   );
   const mm = {
     findMany: jest.fn(async () => storedMentions),
-    deleteMany: jest.fn(async () => ({ count: 0 })),
-    createMany: jest.fn(async () => ({ count: 0 })),
-    updateMany: jest.fn(async () => ({ count: 0 })),
+    deleteMany: jest.fn(async (_args: any) => ({ count: 0 })),
+    createMany: jest.fn(async (_args: any) => ({ count: 0 })),
+    updateMany: jest.fn(async (_args: any) => ({ count: 0 })),
   };
   const update = jest.fn(async () => row({ mentions: [] }));
   const prisma = {

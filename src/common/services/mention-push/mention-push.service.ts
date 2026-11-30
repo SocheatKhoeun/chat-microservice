@@ -39,7 +39,8 @@ export interface MentionPush {
 export class MentionPushService {
   private readonly logger = new Logger('ChatMentionPush');
   config: MentionPushConfig | null = mentionPushConfig();
-  fetchImpl: typeof fetch = (input, init) => fetch(input, init);
+  fetchImpl: typeof fetch = (...args: Parameters<typeof fetch>) =>
+    fetch(...args);
 
   /** Resolves once the api answered (or failed); callers do not await it on the send path. */
   async send(push: MentionPush): Promise<'sent' | 'skipped' | 'failed'> {
