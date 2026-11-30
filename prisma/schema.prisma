@@ -105,6 +105,7 @@ model conversations {
   calls        calls[]
   folder_items conversation_folder_items[]
   topics       conversation_topics[]
+  mentions     message_mentions[]
 
   @@map("conversations")
 }
@@ -119,6 +120,8 @@ model conversation_members {
   left_at         DateTime?
 
   is_muted    Boolean   @default(false)
+  // Pb1 (CEO 2026-11-30): a mention wakes a muted group unless this is on ("mute mentions too", default off)
+  is_mentions_muted Boolean @default(false)
   is_archived Boolean   @default(false)
   is_pinned   Boolean   @default(false)
   pinned_at   DateTime?
@@ -169,6 +172,7 @@ model messages {
   reads           message_reads[]
   deliveries      message_deliveries[]
   attachments     message_attachments[]
+  mentions        message_mentions[]
 
   @@index([conversation_id, id])
   @@index([topic_id, id])
@@ -189,6 +193,27 @@ model message_reactions {
 
   @@unique([message_id, user_id])
   @@map("message_reactions")
+}
+
+/// Pb1 mentions (CEO Yes 2026-11-30): who a group message mentions, as ids and UTF-16 ranges of the message text only.
+/// Never any text or display name. Rows go with their message (ON DELETE CASCADE).
+model message_mentions {
+  id                Int       @id @default(autoincrement())
+  message_id        Int
+  conversation_id   Int
+  mentioned_user_id String    @db.VarChar(255)
+  text_offset       Int
+  text_length       Int
+  read_at           DateTime?
+  created_at        DateTime  @default(now())
+
+  message      messages      @relation(fields: [message_id], references: [id], onDelete: Cascade)
+  conversation conversations @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+
+  @@unique([message_id, mentioned_user_id, text_offset])
+  @@index([mentioned_user_id, read_at])
+  @@index([conversation_id, mentioned_user_id, read_at, message_id], map: "message_mentions_conversation_id_mentioned_user_id_read_at_m_idx")
+  @@map("message_mentions")
 }
 
 model message_reads {

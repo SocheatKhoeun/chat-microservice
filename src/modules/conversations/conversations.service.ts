@@ -356,10 +356,16 @@ export class ConversationsService {
       },
     });
 
-    const unreadCounts = await this.unreadCountsByConversation(
-      currentUserId,
-      memberships.map((m) => m.conversation_id),
-    );
+    const [unreadCounts, mentionCounts] = await Promise.all([
+      this.unreadCountsByConversation(
+        currentUserId,
+        memberships.map((m) => m.conversation_id),
+      ),
+      this.unreadMentionCountsByConversation(
+        currentUserId,
+        memberships.map((m) => m.conversation_id),
+      ),
+    ]);
     const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     // conversation_members.user_id already IS the other user's id, so no extra lookup is needed.
     return memberships.map((membership) => {
@@ -387,6 +393,8 @@ export class ConversationsService {
           is_archived: membership.is_archived,
           is_pinned: membership.is_pinned,
           unread_count: unreadCounts.get(conversation.id) ?? 0,
+          unread_mention_count: mentionCounts.get(conversation.id) ?? 0,
+          is_mentions_muted: membership.is_mentions_muted,
           request_by: conversation.request_by,
           current_user_id: currentUserId,
         },
@@ -419,6 +427,30 @@ export class ConversationsService {
     );
   }
 
+  /** Pb1: unread messages that mention the user, per conversation (deleted messages and deleted topics skipped). */
+  async unreadMentionCountsByConversation(
+    currentUserId: string,
+    conversationIds: number[],
+  ): Promise<Map<number, number>> {
+    if (conversationIds.length === 0) return new Map();
+    const rows = await this.prismaService.message_mentions.groupBy({
+      by: ['conversation_id', 'message_id'],
+      where: {
+        conversation_id: { in: conversationIds },
+        mentioned_user_id: currentUserId,
+        read_at: null,
+        message: {
+          deleted_at: null,
+          OR: [{ topic_id: null }, { topic: { status: 1 } }],
+        },
+      },
+    });
+    const out = new Map<number, number>();
+    for (const r of rows)
+      out.set(r.conversation_id, (out.get(r.conversation_id) ?? 0) + 1);
+    return out;
+  }
+
   async updateConversationSettings(
     currentUserId: string,
     conversationHash: string,
@@ -437,6 +469,9 @@ export class ConversationsService {
       where: { id: member.id },
       data: {
         ...(dto.is_muted !== undefined ? { is_muted: dto.is_muted } : {}),
+        ...(dto.is_mentions_muted !== undefined
+          ? { is_mentions_muted: dto.is_mentions_muted }
+          : {}),
         ...(dto.is_archived !== undefined
           ? { is_archived: dto.is_archived }
           : {}),
@@ -514,7 +549,7 @@ export class ConversationsService {
     member: Pick<
       conversation_members,
       'is_muted' | 'is_archived' | 'is_pinned' | 'pinned_at'
-    >,
+    > & { is_mentions_muted?: boolean },
   ): ConversationSettingsDto {
     const response = new ConversationSettingsDto({
       conversation_hash: conversationHash,
@@ -522,6 +557,7 @@ export class ConversationsService {
       is_archived: member.is_archived,
       is_pinned: member.is_pinned,
       pinned_at: member.pinned_at,
+      is_mentions_muted: member.is_mentions_muted,
     });
 
     this.chatEventsService.safeBroadcast(() =>
