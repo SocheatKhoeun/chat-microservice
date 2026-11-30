@@ -20,7 +20,8 @@
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "db:generate": "prisma migrate dev --create-only --name",
     "db:migrate": "prisma migrate deploy",
-    "db:status": "prisma migrate status"
+    "db:status": "prisma migrate status",
+    "keys": "node dist/src/cli/message-keys.js"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

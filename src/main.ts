@@ -2,9 +2,22 @@ import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
+import { checkMessageKeyringAtBoot } from './common/utils/message-keyring';
 
 async function bootstrap() {
+  // P1c: a bad keyring stops chat before it serves; key ids only in the log
+  const keys = checkMessageKeyringAtBoot();
+  const keyLog = new Logger('MessageKeys');
+  if (keys.mode === 'wrapped')
+    keyLog.log(
+      `message keys wrapped with ${keys.activeId} (keyring: ${keys.keyIds.join(', ')})`,
+    );
+  else
+    keyLog.warn(
+      'no CHAT_MESSAGE_KEYS_FILE: new message keys are stored unwrapped in the database (legacy)',
+    );
+
   const app = await NestFactory.create(AppModule);
 
   app.setGlobalPrefix('api');
@@ -37,9 +50,12 @@ async function bootstrap() {
   await app.listen(process.env.PORT ?? 3000, '0.0.0.0');
   console.log('\n----------------------------------------------');
   console.log(`Application is running on port: ${process.env.PORT ?? 3000}`);
-  console.log(`UTC Time: ${new Date().toLocaleString('en-US', { timeZone: 'UTC' })}`);
-  console.log(`Cambodia Time: ${new Date().toLocaleString('en-US', { timeZone: 'Asia/Phnom_Penh' })}`);
+  console.log(
+    `UTC Time: ${new Date().toLocaleString('en-US', { timeZone: 'UTC' })}`,
+  );
+  console.log(
+    `Cambodia Time: ${new Date().toLocaleString('en-US', { timeZone: 'Asia/Phnom_Penh' })}`,
+  );
   console.log('----------------------------------------------');
-
 }
 bootstrap();
