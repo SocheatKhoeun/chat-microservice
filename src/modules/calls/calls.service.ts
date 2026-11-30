@@ -3,7 +3,9 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleDestroy,
 } from '@nestjs/common';
 import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
@@ -13,7 +15,10 @@ import {
   call_participant_status,
   call_status,
   call_type,
+  conversation_type,
 } from '../../../generated/prisma/enums';
+import { chatRateLimiter } from '../../common/services/rate-limit/rate-limit';
+import { BlocksService } from '../blocks/blocks.service';
 import { ConversationsService } from '../conversations/conversations.service';
 import {
   CallListResponseDto,
@@ -36,14 +41,34 @@ const liveParticipationWhere = (userId: string) => ({
   call: { status: { in: [call_status.ringing, call_status.active] } },
 });
 
+/** Calls C0: an unanswered call becomes `missed` after this many seconds (env CHAT_CALL_RING_TIMEOUT_S, 10-300). */
+export function ringTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.CHAT_CALL_RING_TIMEOUT_S?.trim();
+  const n = raw && /^\d{1,3}$/.test(raw) ? Number(raw) : 45;
+  return (n >= 10 && n <= 300 ? n : 45) * 1000;
+}
+
+export const CALL_BLOCKED_MESSAGE =
+  'You cannot call this user!||អ្នកមិនអាចហៅអ្នកប្រើប្រាស់នេះបានទេ!';
+
 @Injectable()
-export class CallsService {
+export class CallsService implements OnModuleDestroy {
+  private readonly logger = new Logger(CallsService.name);
+  /** call id -> the timer that turns it `missed` if nobody answers (one chat node; a restart is caught lazily). */
+  private readonly ringTimers = new Map<number, NodeJS.Timeout>();
+
   constructor(
     private readonly prismaService: PrismaService,
     private readonly conversationsService: ConversationsService,
     private readonly chatEventsService: ChatEventsService,
     private readonly settingService: SettingService,
+    private readonly blocksService: BlocksService,
   ) {}
+
+  onModuleDestroy(): void {
+    for (const t of this.ringTimers.values()) clearTimeout(t);
+    this.ringTimers.clear();
+  }
 
   async getTurnCredentials(
     userId: string,
@@ -103,6 +128,8 @@ export class CallsService {
     type: call_type,
     participantUserIds?: string[],
   ): Promise<CallResponseDto> {
+    // calls C0 (study G4): starting a call rings people; 5 a minute per user
+    chatRateLimiter.assert('call_invite', currentUserId);
     const conversation = await this.conversationsService.assertMembership(
       conversationHash,
       currentUserId,
@@ -121,21 +148,43 @@ export class CallsService {
 
     // The caller can ring a subset of the conversation instead of everyone —
     // but only actual, still-present members; never trust an arbitrary id.
-    const inviteeIds = participantUserIds
+    const wanted = participantUserIds
       ? [...new Set(participantUserIds)].filter((id) => memberIds.has(id))
       : [...memberIds];
+
+    // calls C0 (study G3): a block either way means no ring. A direct call is refused outright (as messages are);
+    // a group call simply skips the people the caller blocked or who blocked the caller.
+    const blocked = new Set<string>();
+    for (const id of wanted)
+      if (await this.blocksService.isBlockedEitherWay(currentUserId, id))
+        blocked.add(id);
+    if (blocked.size && conversation.type === conversation_type.direct)
+      throw new ForbiddenException(CALL_BLOCKED_MESSAGE);
+    const inviteeIds = wanted.filter((id) => !blocked.has(id));
+    if (inviteeIds.length === 0 && blocked.size)
+      throw new ForbiddenException(CALL_BLOCKED_MESSAGE);
 
     if (inviteeIds.length === 0)
       throw new BadRequestException(
         'There is no one else in this conversation to call!||គ្មាននរណាម្នាក់ផ្សេងទៀតនៅក្នុងការសន្ទនានេះដើម្បីហៅទេ!',
       );
 
-    const existingCall = await this.prismaService.calls.findFirst({
+    let existingCall = await this.prismaService.calls.findFirst({
       where: {
         conversation_id: conversation.id,
         status: { in: [call_status.ringing, call_status.active] },
       },
     });
+
+    // a ringing call older than the ring timeout (its timer died with a restart) is closed as missed first
+    if (
+      existingCall?.status === call_status.ringing &&
+      existingCall.started_at &&
+      Date.now() - existingCall.started_at.getTime() >= ringTimeoutMs()
+    ) {
+      await this.expireRinging(existingCall.id);
+      existingCall = null;
+    }
 
     if (existingCall)
       throw new BadRequestException(
@@ -177,13 +226,72 @@ export class CallsService {
 
     const response = new CallResponseDto(call);
     this.broadcast(call, 'call:invite', response);
+    this.armRingTimer(call.id);
     return response;
+  }
+
+  /** Calls C0: nobody answered within the ring timeout -> the call and its unanswered invitees become `missed`. */
+  private armRingTimer(callId: number): void {
+    this.clearRingTimer(callId);
+    const t = setTimeout(() => {
+      this.ringTimers.delete(callId);
+      this.expireRinging(callId).catch((error: unknown) =>
+        this.logger.warn(
+          `ring timeout for call ${callId} failed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
+    }, ringTimeoutMs());
+    t.unref();
+    this.ringTimers.set(callId, t);
+  }
+
+  private clearRingTimer(callId: number): void {
+    const t = this.ringTimers.get(callId);
+    if (t) clearTimeout(t);
+    this.ringTimers.delete(callId);
+  }
+
+  /** Closes a call that is still `ringing` as `missed`; a call answered or ended meanwhile is left alone. */
+  async expireRinging(callId: number): Promise<boolean> {
+    const now = new Date();
+    const { count } = await this.prismaService.calls.updateMany({
+      where: { id: callId, status: call_status.ringing },
+      data: { status: call_status.missed, ended_at: now },
+    });
+    if (!count) return false;
+    await this.prismaService.$transaction([
+      this.prismaService.call_participants.updateMany({
+        where: {
+          call_id: callId,
+          status: {
+            in: [
+              call_participant_status.invited,
+              call_participant_status.ringing,
+            ],
+          },
+        },
+        data: { status: call_participant_status.missed },
+      }),
+      this.prismaService.call_participants.updateMany({
+        where: { call_id: callId, status: call_participant_status.joined },
+        data: { status: call_participant_status.left, left_at: now },
+      }),
+    ]);
+    const updated = await this.reload(callId);
+    this.broadcast(updated, 'call:end', {
+      call_hash: updated.hash,
+      user_id: updated.caller_id,
+      status: updated.status,
+      ended_at: updated.ended_at,
+    });
+    return true;
   }
 
   async ring(
     currentUserId: string,
     callHash: string,
   ): Promise<CallResponseDto> {
+    chatRateLimiter.assert('call_signal', currentUserId);
     const call = await this.getCallForParticipant(currentUserId, callHash);
     const participant = this.findParticipant(call, currentUserId);
 
@@ -208,11 +316,14 @@ export class CallsService {
     targetUserId: string,
     signal: unknown,
   ): Promise<CallResponseDto> {
+    chatRateLimiter.assert('call_signal', currentUserId);
     const call = await this.getCallForParticipant(currentUserId, callHash);
 
     if (
       call.status === call_status.ended ||
-      call.status === call_status.cancelled
+      call.status === call_status.cancelled ||
+      call.status === call_status.missed ||
+      call.status === call_status.rejected
     )
       throw new BadRequestException(
         'This call has already ended!||ការហៅនេះបានបញ្ចប់រួចហើយ!',
@@ -236,6 +347,7 @@ export class CallsService {
         : []),
     ]);
 
+    this.clearRingTimer(call.id);
     const updated = await this.reload(call.id);
 
     this.broadcast(updated, 'call:participant-joined', {
@@ -297,6 +409,7 @@ export class CallsService {
         where: { id: updated.id },
         data: { status: call_status.rejected, ended_at: new Date() },
       });
+      this.clearRingTimer(call.id);
       updated = await this.reload(call.id);
     }
 
@@ -315,6 +428,7 @@ export class CallsService {
     targetUserId: string,
     signal: unknown,
   ): Promise<void> {
+    chatRateLimiter.assert('call_signal', currentUserId);
     const call = await this.getCallForParticipant(currentUserId, callHash);
     // Must also be a call participant, so a candidate can't be relayed to someone outside the call.
     this.findParticipant(call, targetUserId);
@@ -334,6 +448,7 @@ export class CallsService {
     videoEnabled: boolean,
     audioEnabled: boolean,
   ): Promise<void> {
+    chatRateLimiter.assert('call_signal', currentUserId);
     const call = await this.getCallForParticipant(currentUserId, callHash);
     const otherParticipantIds = call.participants
       .map((p) => p.user_id)
@@ -409,6 +524,7 @@ export class CallsService {
           data: { status: call_participant_status.left, left_at: new Date() },
         }),
       ]);
+      this.clearRingTimer(call.id);
       updated = await this.reload(call.id);
     }
 

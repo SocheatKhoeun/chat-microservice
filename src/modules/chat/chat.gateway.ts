@@ -94,6 +94,12 @@ export class ChatGateway
 
   afterInit(server: Server) {
     this.chatEventsService.setServer(server);
+    // calls C0 (study G13): WebRTC media is peer to peer and outlives the socket, so a revoked OMS session also ends
+    // the user's live calls (call:end makes the other side close its peer connection). Per user, not per device:
+    // the call rows do not say which device holds the media.
+    this.chatEventsService.onSessionEnded((userId) =>
+      this.callsService.endStaleCallsForUser(userId),
+    );
     // P1b2 backstop: a socket whose OMS session ended without a revoke push (api down at logout, a disabled
     // organization) still closes within one re-check interval
     const sec = sessionRecheckSeconds();
@@ -135,6 +141,7 @@ export class ChatGateway
             s.emit('exception', SESSION_ENDED_EVENT);
             s.disconnect(true);
             ended++;
+            await this.chatEventsService.runSessionEnded(user.id);
           }),
         );
       }

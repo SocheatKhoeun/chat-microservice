@@ -14,6 +14,10 @@ import {
   MaxLength,
   ValidateNested,
 } from 'class-validator';
+import {
+  CALL_SIGNAL_MAX_BYTES,
+  MaxJsonBytes,
+} from '../../common/validators/max-json-bytes.validator';
 import { call_type, message_type } from '../../../generated/prisma/enums';
 import { AttachmentInputDto } from '../messages/messages.model';
 
@@ -105,8 +109,9 @@ export class CallSignalDto {
   @IsNotEmpty()
   target_user_id!: string;
 
-  // The WebRTC SDP answer — opaque to the server, just relayed to the target participant.
+  // The WebRTC SDP answer — opaque to the server, just relayed to the target participant (bounded: calls C0).
   @IsDefined()
+  @MaxJsonBytes(CALL_SIGNAL_MAX_BYTES)
   signal!: unknown;
 }
 
@@ -119,8 +124,10 @@ export class CallIceCandidateDto {
   @IsNotEmpty()
   target_user_id!: string;
 
-  // A WebRTC ICE candidate — opaque to the server, just relayed to the target participant.
+  // A WebRTC ICE candidate (or the SDP offer, which rides this event) — opaque to the server, just relayed to the
+  // target participant (bounded: calls C0).
   @IsDefined()
+  @MaxJsonBytes(CALL_SIGNAL_MAX_BYTES)
   signal!: unknown;
 }
 

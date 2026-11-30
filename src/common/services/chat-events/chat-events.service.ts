@@ -20,6 +20,25 @@ export function userRoom(userId: string): string {
 export class ChatEventsService {
   private readonly logger = new Logger(ChatEventsService.name);
   private server: Server | null = null;
+  /** Run after a revoke push ended a user's sockets (calls C0: end their calls, so P2P media stops too). */
+  private readonly sessionEndedHooks: ((userId: string) => Promise<void>)[] =
+    [];
+
+  onSessionEnded(hook: (userId: string) => Promise<void>): void {
+    this.sessionEndedHooks.push(hook);
+  }
+
+  /** Best-effort: a failing hook is logged, never thrown into the revoke route. */
+  async runSessionEnded(userId: string): Promise<void> {
+    for (const hook of this.sessionEndedHooks)
+      try {
+        await hook(userId);
+      } catch (error) {
+        this.logger.warn(
+          `session-ended hook failed for ${userId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+  }
 
   setServer(server: Server): void {
     this.server = server;
@@ -48,10 +67,12 @@ export class ChatEventsService {
       s.disconnect(true);
       ended++;
     }
-    if (ended)
+    if (ended) {
       this.logger.log(
         JSON.stringify({ event: 'chat.socket.revoked', user: userId, ended }),
       );
+      await this.runSessionEnded(userId);
+    }
     return ended;
   }
 

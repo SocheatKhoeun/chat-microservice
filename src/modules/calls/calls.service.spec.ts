@@ -5,6 +5,7 @@ import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
 import { ChatEventsService } from '../../common/services/chat-events/chat-events.service';
 import { ConversationsService } from '../conversations/conversations.service';
+import { BlocksService } from '../blocks/blocks.service';
 import { CallsService } from './calls.service';
 
 describe('CallsService.getTurnCredentials', () => {
@@ -21,6 +22,7 @@ describe('CallsService.getTurnCredentials', () => {
         { provide: ConversationsService, useValue: {} },
         { provide: ChatEventsService, useValue: {} },
         { provide: SettingService, useValue: settingService },
+        { provide: BlocksService, useValue: {} },
       ],
     }).compile();
 

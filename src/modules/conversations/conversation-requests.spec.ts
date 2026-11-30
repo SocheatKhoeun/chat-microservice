@@ -128,7 +128,7 @@ function harness(convs: Conv[] = []) {
     events,
     blocks,
   );
-  const calls = new CallsService(prisma, conversations, events, setting);
+  const calls = new CallsService(prisma, conversations, events, setting, blocks);
   return { prisma, conversations, messages, calls, convs, writes, events };
 }
 const pending = (): Conv => ({

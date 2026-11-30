@@ -100,6 +100,7 @@ describe('ChatGateway.recheckSockets', () => {
   const gw = (answers: Record<string, string>) => {
     const g = Object.create(ChatGateway.prototype) as unknown as {
       sessionCheck: { check: jest.Mock };
+      chatEventsService: { runSessionEnded: jest.Mock };
       logger: Logger;
       rechecking: boolean;
       recheckSockets: ChatGateway['recheckSockets'];
@@ -107,6 +108,7 @@ describe('ChatGateway.recheckSockets', () => {
     g.sessionCheck = {
       check: jest.fn(async (_u: string, sid?: string) => answers[sid ?? '']),
     };
+    g.chatEventsService = { runSessionEnded: jest.fn(async () => undefined) };
     g.logger = new Logger('t');
     g.rechecking = false;
     return g;
@@ -135,6 +137,10 @@ describe('ChatGateway.recheckSockets', () => {
     expect(live.disconnect).not.toHaveBeenCalled();
     expect(down.disconnect).not.toHaveBeenCalled();
     expect(g.sessionCheck.check).toHaveBeenCalledTimes(4);
+    // calls C0 (G13): each closed user's live calls end too (P2P media outlives the socket)
+    expect(g.chatEventsService.runSessionEnded).toHaveBeenCalledTimes(2);
+    expect(g.chatEventsService.runSessionEnded).toHaveBeenCalledWith('u2');
+    expect(g.chatEventsService.runSessionEnded).toHaveBeenCalledWith('u4');
   });
 
   it('one pass at a time', async () => {
