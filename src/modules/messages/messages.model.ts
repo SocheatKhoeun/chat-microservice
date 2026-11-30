@@ -3,11 +3,13 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   MinLength,
@@ -24,6 +26,13 @@ import type {
 } from '../../../generated/prisma/client';
 import { attachment_type, message_type } from '../../../generated/prisma/enums';
 import { decryptMessageContent } from '../../common/utils/message-crypto.util';
+
+export const MEDIA_SIZE_MAX = 25 * 1024 * 1024;
+export const MEDIA_PX_MAX = 20_000;
+export const MEDIA_DURATION_MS_MAX = 6 * 60 * 60 * 1000;
+/** base64 of 1-64 bytes: at most 88 chars, and an 88-char value must end in "==" (65 and 66 bytes are 88 too). */
+export const WAVEFORM_B64_RE =
+  /^(?=.{4,88}$)(?!.{86}(?!==)..$)(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 export class AttachmentInputDto {
   @ApiProperty({
@@ -44,11 +53,68 @@ export class AttachmentInputDto {
   @IsOptional()
   @IsEnum(attachment_type)
   file_type?: attachment_type;
+
+  // P2 media metadata: display hints from the client (the server keeps the type from the upload proof)
+  @ApiPropertyOptional({
+    description: 'A voice note (kept only when the upload is audio).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  is_voice?: boolean;
+
+  @ApiPropertyOptional({ description: 'File size in bytes (1-25 MB).' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(MEDIA_SIZE_MAX)
+  size?: number;
+
+  @ApiPropertyOptional({ description: 'Image/video width in pixels.' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(MEDIA_PX_MAX)
+  width?: number;
+
+  @ApiPropertyOptional({ description: 'Image/video height in pixels.' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(MEDIA_PX_MAX)
+  height?: number;
+
+  @ApiPropertyOptional({ description: 'Audio/video length in ms (max 6 h).' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(MEDIA_DURATION_MS_MAX)
+  duration_ms?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Voice waveform, base64 of at most 64 bytes (one byte per bar).',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(WAVEFORM_B64_RE)
+  waveform?: string;
 }
 
-export class MessageAttachmentDto
-  implements Pick<message_attachments, 'id' | 'file_url' | 'file_type'>
-{
+/** The media fields an attachment row carries (P2). */
+export type AttachmentMeta = {
+  is_voice: boolean;
+  size: number | null;
+  width: number | null;
+  height: number | null;
+  duration_ms: number | null;
+  waveform: Uint8Array | null;
+  thumb_url: string | null;
+};
+
+export class MessageAttachmentDto implements Pick<
+  message_attachments,
+  'id' | 'file_url' | 'file_type'
+> {
   @ApiProperty({ description: 'The internal id of the attachment.' })
   id: number;
 
@@ -58,19 +124,57 @@ export class MessageAttachmentDto
   @ApiProperty({ description: 'The kind of file.' })
   file_type: string;
 
+  @ApiProperty({ description: 'P2: a voice note (audio only).' })
+  is_voice: boolean;
+
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  size: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  width: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  height: number | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  duration_ms: number | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Voice waveform as base64 (at most 64 bytes).',
+  })
+  waveform: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  thumb_url: string | null;
+
   constructor(
-    attachment: Pick<message_attachments, 'id' | 'file_url' | 'file_type'>,
+    attachment: Pick<message_attachments, 'id' | 'file_url' | 'file_type'> &
+      Partial<AttachmentMeta>,
     baseUrl: string,
   ) {
     this.id = attachment.id;
     this.file_url = baseUrl + attachment.file_url;
     this.file_type = attachment.file_type;
+    this.is_voice = attachment.is_voice ?? false;
+    this.size = attachment.size ?? null;
+    this.width = attachment.width ?? null;
+    this.height = attachment.height ?? null;
+    this.duration_ms = attachment.duration_ms ?? null;
+    this.waveform = attachment.waveform
+      ? Buffer.from(attachment.waveform).toString('base64')
+      : null;
+    this.thumb_url = attachment.thumb_url
+      ? baseUrl + attachment.thumb_url
+      : null;
   }
 }
 
-export class MessageReactionDto
-  implements Pick<message_reactions, 'user_id' | 'reaction' | 'created_at'>
-{
+export class MessageReactionDto implements Pick<
+  message_reactions,
+  'user_id' | 'reaction' | 'created_at'
+> {
   @ApiProperty({
     description: "The reacting user's unique identifier in the calling system.",
   })
@@ -91,9 +195,10 @@ export class MessageReactionDto
   }
 }
 
-export class MessageReadDto
-  implements Pick<message_reads, 'user_id' | 'read_at'>
-{
+export class MessageReadDto implements Pick<
+  message_reads,
+  'user_id' | 'read_at'
+> {
   @ApiProperty({
     description: "The reading user's unique identifier in the calling system.",
   })
@@ -108,9 +213,10 @@ export class MessageReadDto
   }
 }
 
-export class MessageDeliveryDto
-  implements Pick<message_deliveries, 'user_id' | 'delivered_at'>
-{
+export class MessageDeliveryDto implements Pick<
+  message_deliveries,
+  'user_id' | 'delivered_at'
+> {
   @ApiProperty({
     description: "The recipient's unique identifier in the calling system.",
   })
@@ -336,9 +442,10 @@ type RepliedMessageInput = Pick<
   | 'created_at'
 >;
 
-export class RepliedMessageDto
-  implements Pick<messages, 'id' | 'hash' | 'sender_id' | 'type' | 'created_at'>
-{
+export class RepliedMessageDto implements Pick<
+  messages,
+  'id' | 'hash' | 'sender_id' | 'type' | 'created_at'
+> {
   @ApiProperty({ description: 'The internal id of the message.' })
   id: number;
 
@@ -431,25 +538,22 @@ export class MessageMentionDto {
   }
 }
 
-export class MessageResponseDto
-  implements
-    Pick<
-      messages,
-      | 'id'
-      | 'hash'
-      | 'conversation_id'
-      | 'sender_id'
-      | 'type'
-      | 'replied_message_id'
-      | 'edited_at'
-      | 'deleted_at'
-      | 'is_pinned'
-      | 'pinned_at'
-      | 'pinned_by'
-      | 'original_sender_id'
-      | 'created_at'
-    >
-{
+export class MessageResponseDto implements Pick<
+  messages,
+  | 'id'
+  | 'hash'
+  | 'conversation_id'
+  | 'sender_id'
+  | 'type'
+  | 'replied_message_id'
+  | 'edited_at'
+  | 'deleted_at'
+  | 'is_pinned'
+  | 'pinned_at'
+  | 'pinned_by'
+  | 'original_sender_id'
+  | 'created_at'
+> {
   @ApiProperty({ description: 'The internal id of the message.' })
   id: number;
 

@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Added (messages-telegram P0 + P2, CEO Yes D1-D5, 2026-11-30)
+- P0 bounded search: `q` is trimmed and must be 2-100 chars; `limit` is 1-50. One call decrypts at most 2000 of the
+  newest candidates, so a page may hold fewer than `limit` results with a non-null `next_cursor` (page on until null).
+  Search across all conversations is scoped to the caller's current conversation ids.
+- P0 per-user rate limits (in memory, one node; env `CHAT_RATE_<ACTION>_LIMIT` / `_WINDOW_S`): send 20/10 s (REST and
+  socket share it), search 20/60 s, add group members 10/60 s, Saved/Drafts writes 60/60 s. A refused call is 429
+  `{code: RATE_LIMITED, message, retry_after}`; the socket ack is `{success: false, message}`. This brings back the
+  send limiter removed earlier (see below), now under a CEO decision.
+- P2 Saved messages: `POST|DELETE v1/conversations/:hash/messages/:message_hash/save`, `GET v1/saved?cursor&limit`
+  (only messages that still exist in conversations you are still in). Table `message_saves`.
+- P2 Drafts: `GET|PUT|DELETE v1/conversations/:hash/draft?topic_hash` (blank text deletes), `GET v1/drafts` (a
+  100-char preview each, for the list), socket `draft:updated` to your other devices. Encrypted at rest like
+  messages. Table `conversation_drafts` (topic_id 0 = no topic).
+- P2 attachment media metadata: `is_voice` (audio only), `size`, `width`/`height` (image/video), `duration_ms`
+  (audio/video), `waveform` (base64, 1-64 bytes, audio only) on send input and every attachment in responses;
+  `thumb_url` is server-made only (later). Forwards keep them. Migration `20261130160000_add_saved_drafts_media_meta`
+  is additive (2 tables, 7 columns, no DROP).
+
 ### Security
 - Chat tokens come only from the OMS api (CEO decision 1, 2026-11-29). Every access token is signed and checked with
   issuer `moi-chat`, audience `moi-chat-client`, HS256 only, and an `exp`; a token without them (one signed before
