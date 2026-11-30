@@ -16,6 +16,15 @@
   (all of the user's when `sid` is left out) gets `SESSION_ENDED` and is closed. As a backstop, chat re-checks its
   open sockets every `CHAT_SESSION_RECHECK_SEC` (default 120 s) and closes those the api reports ended; an api
   outage keeps open sockets open.
+- Message keys are now wrapped by a key that is not in the database (CEO decision 2, 2026-11-29). Each message is
+  still encrypted with its own random AES-256-GCM key; that key is stored as `k1.<keyId>.<wrapped>` in the same
+  `message_key` column (no schema change), wrapped with the active key of the keyring file `CHAT_MESSAGE_KEYS_FILE`
+  (JSON, owner-only 0600/0400, absolute path; chat refuses to start on a bad file). A copy of the database alone no
+  longer opens messages. Old unwrapped rows still read; a row whose key id is not in the keyring shows no text and
+  is logged by key id only. `CHAT_MESSAGE_KEYS_REQUIRED=on` refuses to start without a keyring.
+- `pnpm keys <init|add|status|rewrap|retire>` (after a build): create the keyring, add or rotate a key, count rows
+  per key id, re-wrap old rows onto the active key (dry run unless `--apply`; only `message_key` changes, each row
+  guarded against a concurrent change) and retire a key no row uses. Key values are never printed.
 
 ### Changed
 - One migration track: Prisma (CEO decision 3, 2026-11-29). Before this change, the live chat databases (localhost and
