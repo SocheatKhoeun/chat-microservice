@@ -16,6 +16,7 @@ import {
 import type {
   message_attachments,
   message_deliveries,
+  message_mentions,
   message_reactions,
   message_reads,
   messages,
@@ -127,6 +128,34 @@ export class MessageDeliveryDto implements Pick<
   }
 }
 
+/** Pb1: one mention in the message text (UTF-16 range of the typed "@Name"); checked by the server. */
+export class MentionInputDto {
+  @ApiProperty({
+    description:
+      "The mentioned member's user id (a member of this group, not you).",
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  user_id!: string;
+
+  @ApiProperty({
+    description: 'Where the "@Name" starts in the text, in UTF-16 code units.',
+  })
+  @IsInt()
+  @Min(0)
+  @Max(5000)
+  offset!: number;
+
+  @ApiProperty({
+    description: 'How long the "@Name" is, in UTF-16 code units (2 to 256).',
+  })
+  @IsInt()
+  @Min(2)
+  @Max(256)
+  length!: number;
+}
+
 export class SendMessageDto {
   @ApiPropertyOptional({
     description: 'The message content. Can be empty if there are attachments.',
@@ -174,6 +203,18 @@ export class SendMessageDto {
   @ValidateNested({ each: true })
   @Type(() => AttachmentInputDto)
   attachments?: AttachmentInputDto[];
+
+  @ApiPropertyOptional({
+    description:
+      'Pb1: group members this message mentions, as ranges of its text (at most 20). Group chats only.',
+    type: [MentionInputDto],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => MentionInputDto)
+  mentions?: MentionInputDto[];
 }
 
 export class ReactToMessageDto {
@@ -194,6 +235,18 @@ export class EditMessageDto {
   @IsNotEmpty()
   @MaxLength(5000)
   content!: string;
+
+  @ApiPropertyOptional({
+    type: [MentionInputDto],
+    description:
+      'Pb1: the mentions of the new text. Omitted: the stored ones that still point at an "@" are kept.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => MentionInputDto)
+  mentions?: MentionInputDto[];
 }
 
 export class ForwardMessageDto {
@@ -343,7 +396,35 @@ type MessageInput = Pick<
   reactions?: Pick<message_reactions, 'user_id' | 'reaction' | 'created_at'>[];
   reads?: Pick<message_reads, 'user_id' | 'read_at'>[];
   deliveries?: Pick<message_deliveries, 'user_id' | 'delivered_at'>[];
+  mentions?: Pick<
+    message_mentions,
+    'mentioned_user_id' | 'text_offset' | 'text_length'
+  >[];
 };
+
+export class MessageMentionDto {
+  @ApiProperty({ description: 'The mentioned user.' })
+  user_id: string;
+
+  @ApiProperty({
+    description: 'Start of the "@Name" in content (UTF-16 code units).',
+  })
+  offset: number;
+
+  @ApiProperty({ description: 'Length of the "@Name" (UTF-16 code units).' })
+  length: number;
+
+  constructor(
+    m: Pick<
+      message_mentions,
+      'mentioned_user_id' | 'text_offset' | 'text_length'
+    >,
+  ) {
+    this.user_id = m.mentioned_user_id;
+    this.offset = m.text_offset;
+    this.length = m.text_length;
+  }
+}
 
 export class MessageResponseDto implements Pick<
   messages,
@@ -441,6 +522,13 @@ export class MessageResponseDto implements Pick<
 
   @ApiProperty({
     description:
+      'Pb1: who this message mentions (ranges of content). Empty for a deleted message.',
+    type: [MessageMentionDto],
+  })
+  mentions: MessageMentionDto[];
+
+  @ApiProperty({
+    description:
       'Whether this message is pinned in its conversation. Distinct from pinning a *conversation* to the top of the inbox.',
   })
   is_pinned: boolean;
@@ -505,6 +593,11 @@ export class MessageResponseDto implements Pick<
     this.deliveries = (message.deliveries ?? []).map(
       (delivery) => new MessageDeliveryDto(delivery),
     );
+    this.mentions = message.deleted_at
+      ? []
+      : [...(message.mentions ?? [])]
+          .sort((a, b) => a.text_offset - b.text_offset)
+          .map((m) => new MessageMentionDto(m));
     this.is_pinned = message.is_pinned;
     this.pinned_at = message.pinned_at;
     this.pinned_by = message.pinned_by;
@@ -571,5 +664,54 @@ export class MessageListResponseDto {
   }) {
     this.data = input.data;
     this.next_cursor = input.next_cursor;
+  }
+}
+
+export class UnreadMentionDto {
+  @ApiProperty({ description: 'The message that mentions you.' })
+  message_hash: string | null;
+
+  @ApiProperty({ description: 'Its internal id (oldest first).' })
+  message_id: number;
+
+  @ApiPropertyOptional({
+    description: 'Its topic id; null = General.',
+    type: Number,
+    nullable: true,
+  })
+  topic_id: number | null;
+
+  @ApiProperty({ description: 'When it was sent.' })
+  created_at: Date;
+
+  constructor(m: {
+    hash: string | null;
+    id: number;
+    topic_id: number | null;
+    created_at: Date;
+  }) {
+    this.message_hash = m.hash;
+    this.message_id = m.id;
+    this.topic_id = m.topic_id;
+    this.created_at = m.created_at;
+  }
+}
+
+export class UnreadMentionListDto {
+  @ApiProperty({
+    type: [UnreadMentionDto],
+    description:
+      'Pb1: your unread mentions here, oldest first (at most 100), for "next @".',
+  })
+  data: UnreadMentionDto[];
+
+  @ApiProperty({
+    description: 'How many unread mentions you have here in all.',
+  })
+  total: number;
+
+  constructor(data: UnreadMentionDto[], total: number) {
+    this.data = data;
+    this.total = total;
   }
 }

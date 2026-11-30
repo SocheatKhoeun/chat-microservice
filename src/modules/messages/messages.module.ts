@@ -8,6 +8,7 @@ import { ConversationsModule } from '../conversations/conversations.module';
 import { BlocksModule } from '../blocks/blocks.module';
 import { MessagesController } from './messages.controller';
 import { MessagesService } from './messages.service';
+import { MentionPushService } from '../../common/services/mention-push/mention-push.service';
 
 @Module({
   imports: [
@@ -17,7 +18,13 @@ import { MessagesService } from './messages.service';
     BlocksModule,
   ],
   controllers: [MessagesController],
-  providers: [MessagesService, PrismaService, SettingService, OauthJwtGuard],
+  providers: [
+    MessagesService,
+    PrismaService,
+    SettingService,
+    OauthJwtGuard,
+    MentionPushService,
+  ],
   exports: [MessagesService],
 })
 export class MessagesModule {}

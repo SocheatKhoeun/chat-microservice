@@ -21,6 +21,14 @@ import {
 } from '../../../generated/prisma/enums';
 import { ConversationsService } from '../conversations/conversations.service';
 import { BlocksService } from '../blocks/blocks.service';
+import { MentionPushService } from '../../common/services/mention-push/mention-push.service';
+import {
+  checkMentions,
+  keptMentions,
+  MENTION_MESSAGES,
+  mentionedUsers,
+  type MentionInput,
+} from '../../common/utils/mentions.util';
 import {
   EditMessageDto,
   ForwardMessageDto,
@@ -33,6 +41,8 @@ import {
   ReactToMessageDto,
   SearchMessagesQueryDto,
   SendMessageDto,
+  UnreadMentionDto,
+  UnreadMentionListDto,
 } from './messages.model';
 import {
   decryptMessageContent,
@@ -47,6 +57,7 @@ export class MessagesService {
     private readonly conversationsService: ConversationsService,
     private readonly chatEventsService: ChatEventsService,
     private readonly blocksService: BlocksService,
+    private readonly mentionPush: MentionPushService = new MentionPushService(),
   ) {}
 
   async sendMessage(
@@ -114,6 +125,12 @@ export class MessagesService {
       currentUserId,
       dto.attachments,
     );
+    const mentions = this.assertMentions(
+      conversation,
+      currentUserId,
+      dto.content,
+      dto.mentions,
+    );
 
     const created = await this.prismaService.messages.create({
       data: {
@@ -125,6 +142,16 @@ export class MessagesService {
         replied_message_id: repliedMessage?.id,
         topic_id: topic?.id ?? null,
         attachments: attachments.length ? { create: attachments } : undefined,
+        mentions: mentions.length
+          ? {
+              create: mentions.map((m) => ({
+                conversation_id: conversation.id,
+                mentioned_user_id: m.user_id,
+                text_offset: m.offset,
+                text_length: m.length,
+              })),
+            }
+          : undefined,
       },
       include: {
         replied_message: true,
@@ -132,12 +159,19 @@ export class MessagesService {
         reactions: true,
         reads: true,
         deliveries: true,
+        mentions: true,
       },
     });
 
     const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new MessageResponseDto(created, baseUrl);
     this.broadcastToConversation(conversation, 'message:new', response);
+    this.notifyMentions(
+      conversation,
+      response,
+      currentUserId,
+      mentionedUsers(mentions),
+    );
 
     return response;
   }
@@ -229,6 +263,17 @@ export class MessagesService {
       });
     }
 
+    // Pb1: reading the conversation (or that topic) also reads the mentions of me in it
+    await this.prismaService.message_mentions.updateMany({
+      where: {
+        conversation_id: conversation.id,
+        mentioned_user_id: currentUserId,
+        read_at: null,
+        message: topicWhere,
+      },
+      data: { read_at: new Date() },
+    });
+
     const result = new MarkReadResultDto({
       conversation_hash: conversation.hash,
       read_count: unreadMessages.length,
@@ -273,6 +318,7 @@ export class MessagesService {
         reactions: true,
         reads: true,
         deliveries: true,
+        mentions: true,
       },
       orderBy: { id: 'desc' },
       take: limit,
@@ -351,6 +397,7 @@ export class MessagesService {
         reactions: true,
         reads: true,
         deliveries: true,
+        mentions: true,
       },
       orderBy: { id: 'desc' },
     });
@@ -497,6 +544,7 @@ export class MessagesService {
         reactions: true,
         reads: true,
         deliveries: true,
+        mentions: true,
       },
     });
 
@@ -549,6 +597,7 @@ export class MessagesService {
         reactions: true,
         reads: true,
         deliveries: true,
+        mentions: true,
       },
       orderBy: { pinned_at: 'desc' },
       take: 100,
@@ -588,24 +637,82 @@ export class MessagesService {
         'Cannot edit a deleted message!||មិនអាចកែសម្រួលសារដែលបានលុបទេ!',
       );
 
-    const updated = await this.prismaService.messages.update({
-      where: { id: message.id },
-      data: {
-        ...encryptMessageContent(dto.content),
-        edited_at: new Date(),
-      },
-      include: {
-        replied_message: true,
-        attachments: true,
-        reactions: true,
-        reads: true,
-        deliveries: true,
-      },
+    // Pb1: the new text's mentions (checked like a send); an app that sends none keeps the ones still on an "@"
+    const stored = await this.prismaService.message_mentions.findMany({
+      where: { message_id: message.id },
     });
+    const before: MentionInput[] = stored.map((m) => ({
+      user_id: m.mentioned_user_id,
+      offset: m.text_offset,
+      length: m.text_length,
+    }));
+    const next =
+      dto.mentions !== undefined
+        ? this.assertMentions(
+            conversation,
+            currentUserId,
+            dto.content,
+            dto.mentions,
+          )
+        : keptMentions(before, dto.content);
+    const key = (m: MentionInput) => `${m.user_id}|${m.offset}|${m.length}`;
+    const nextKeys = new Set(next.map(key));
+    const beforeKeys = new Set(before.map(key));
+    const dropIds = stored
+      .filter(
+        (m) =>
+          !nextKeys.has(
+            key({
+              user_id: m.mentioned_user_id,
+              offset: m.text_offset,
+              length: m.text_length,
+            }),
+          ),
+      )
+      .map((m) => m.id);
+    const added = next.filter((m) => !beforeKeys.has(key(m)));
+    const beforeUsers = new Set(before.map((m) => m.user_id));
+
+    const [, , updated] = await this.prismaService.$transaction([
+      this.prismaService.message_mentions.deleteMany({
+        where: { id: { in: dropIds.length ? dropIds : [-1] } },
+      }),
+      this.prismaService.message_mentions.createMany({
+        data: added.map((m) => ({
+          message_id: message.id,
+          conversation_id: conversation.id,
+          mentioned_user_id: m.user_id,
+          text_offset: m.offset,
+          text_length: m.length,
+        })),
+        skipDuplicates: true,
+      }),
+      this.prismaService.messages.update({
+        where: { id: message.id },
+        data: {
+          ...encryptMessageContent(dto.content),
+          edited_at: new Date(),
+        },
+        include: {
+          replied_message: true,
+          attachments: true,
+          reactions: true,
+          reads: true,
+          deliveries: true,
+          mentions: true,
+        },
+      }),
+    ]);
 
     const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new MessageResponseDto(updated, baseUrl);
     this.broadcastToConversation(conversation, 'message:edited', response);
+    this.notifyMentions(
+      conversation,
+      response,
+      currentUserId,
+      mentionedUsers(added).filter((u) => !beforeUsers.has(u)),
+    );
 
     return response;
   }
@@ -629,6 +736,9 @@ export class MessagesService {
 
     await this.prismaService.$transaction([
       this.prismaService.message_attachments.deleteMany({
+        where: { message_id: message.id },
+      }),
+      this.prismaService.message_mentions.deleteMany({
         where: { message_id: message.id },
       }),
       this.prismaService.messages.update({
@@ -707,6 +817,7 @@ export class MessagesService {
         reactions: true,
         reads: true,
         deliveries: true,
+        mentions: true,
       },
     });
 
@@ -726,6 +837,7 @@ export class MessagesService {
         reactions: true,
         reads: true,
         deliveries: true,
+        mentions: true,
       },
     });
 
@@ -755,6 +867,114 @@ export class MessagesService {
 
   // Message filter for a topic: undefined = every visible message,
   // "general" = no topic, else that topic (404 if it isn't an active topic here)
+  /** Pb1: unread mentions of me in a conversation, oldest first (at most 100), for "next @". */
+  async listUnreadMentions(
+    currentUserId: string,
+    conversationHash: string,
+    topicHash?: string,
+  ): Promise<UnreadMentionListDto> {
+    const conversation = await this.conversationsService.assertMembership(
+      conversationHash,
+      currentUserId,
+    );
+    const topicWhere = await this.topicWhere(conversation.id, topicHash);
+    const where: Prisma.message_mentionsWhereInput = {
+      conversation_id: conversation.id,
+      mentioned_user_id: currentUserId,
+      read_at: null,
+      message: { deleted_at: null, ...topicWhere },
+    };
+    const [rows, grouped] = await Promise.all([
+      this.prismaService.message_mentions.findMany({
+        where,
+        distinct: ['message_id'],
+        orderBy: { message_id: 'asc' },
+        take: 100,
+        select: {
+          message: {
+            select: { id: true, hash: true, topic_id: true, created_at: true },
+          },
+        },
+      }),
+      this.prismaService.message_mentions.groupBy({
+        by: ['message_id'],
+        where,
+      }),
+    ]);
+    return new UnreadMentionListDto(
+      rows.map((r) => new UnreadMentionDto(r.message)),
+      grouped.length,
+    );
+  }
+
+  private assertMentions(
+    conversation: {
+      type: conversation_type | null;
+      members: { user_id: string; left_at: Date | null }[];
+    },
+    senderId: string,
+    content: string | null | undefined,
+    input: MentionInput[] | undefined,
+  ): MentionInput[] {
+    const r = checkMentions(input, {
+      content,
+      senderId,
+      memberIds: new Set(this.activeMemberIds(conversation)),
+      isGroup: conversation.type === conversation_type.group,
+    });
+    if (r.ok) return r.mentions;
+    const forbidden = r.code === 'MENTION_NOT_MEMBER';
+    const body = {
+      statusCode: forbidden ? 403 : 400,
+      code: r.code,
+      message: MENTION_MESSAGES[r.code],
+    };
+    throw forbidden
+      ? new ForbiddenException(body)
+      : new BadRequestException(body);
+  }
+
+  /**
+   * Pb1: tell each newly mentioned member (their own room, every device), and ask the api for a mobile push without
+   * the text ("<name> mentioned you in <group>"). A mention wakes a muted group; "mute mentions too" stops the push.
+   */
+  private notifyMentions(
+    conversation: {
+      hash: string;
+      name: string | null;
+      members: {
+        user_id: string;
+        left_at: Date | null;
+        is_mentions_muted?: boolean;
+      }[];
+    },
+    message: MessageResponseDto,
+    senderId: string,
+    userIds: string[],
+  ): void {
+    if (userIds.length === 0) return;
+    this.chatEventsService.safeBroadcast(() =>
+      this.chatEventsService.notifyUsers(userIds, 'mention:new', {
+        conversation_hash: conversation.hash,
+        message_hash: message.hash,
+        message_id: message.id,
+        topic_id: message.topic_id,
+        sender_id: senderId,
+      }),
+    );
+    const wake = userIds.filter(
+      (id) =>
+        !conversation.members.find((m) => m.user_id === id && !m.left_at)
+          ?.is_mentions_muted,
+    );
+    void this.mentionPush.send({
+      sender_id: senderId,
+      user_ids: wake,
+      conversation_hash: conversation.hash,
+      conversation_name: conversation.name ?? null,
+    });
+  }
+
   private async topicWhere(
     conversationId: number,
     topicHash?: string,

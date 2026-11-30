@@ -215,6 +215,18 @@ export class ConversationListItemDto implements Pick<
 
   @ApiProperty({
     description:
+      'Pb1: how many unread messages here mention you (the @ badge).',
+  })
+  unread_mention_count: number;
+
+  @ApiProperty({
+    description:
+      'Pb1: "mute mentions too" is on (a mention does not wake this muted group).',
+  })
+  is_mentions_muted: boolean;
+
+  @ApiProperty({
+    description:
       'sec-oms-11b: a chat request is pending in this direct conversation (either side). Not an accepted contact yet: leave it out of group member pickers.',
   })
   pending: boolean;
@@ -241,6 +253,8 @@ export class ConversationListItemDto implements Pick<
       is_archived: boolean;
       is_pinned: boolean;
       unread_count: number;
+      unread_mention_count?: number;
+      is_mentions_muted?: boolean;
       request_by?: string | null;
       current_user_id?: string;
     },
@@ -262,6 +276,8 @@ export class ConversationListItemDto implements Pick<
     this.is_archived = input.is_archived;
     this.is_pinned = input.is_pinned;
     this.unread_count = input.unread_count;
+    this.unread_mention_count = input.unread_mention_count ?? 0;
+    this.is_mentions_muted = input.is_mentions_muted ?? false;
     this.pending = !!input.request_by;
     this.requested_by_me =
       !!input.request_by && input.request_by === input.current_user_id;
@@ -317,6 +333,14 @@ export class UpdateConversationSettingsDto {
   @IsOptional()
   @IsBoolean()
   is_pinned?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Pb1: "mute mentions too". Off (default): a mention still wakes this group when it is muted.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  is_mentions_muted?: boolean;
 }
 
 export class ConversationSettingsDto {
@@ -339,18 +363,23 @@ export class ConversationSettingsDto {
   })
   pinned_at: Date | null;
 
+  @ApiProperty({ description: 'Pb1: "mute mentions too".' })
+  is_mentions_muted: boolean;
+
   constructor(input: {
     conversation_hash: string;
     is_muted: boolean;
     is_archived: boolean;
     is_pinned: boolean;
     pinned_at: Date | null;
+    is_mentions_muted?: boolean;
   }) {
     this.conversation_hash = input.conversation_hash;
     this.is_muted = input.is_muted;
     this.is_archived = input.is_archived;
     this.is_pinned = input.is_pinned;
     this.pinned_at = input.pinned_at;
+    this.is_mentions_muted = input.is_mentions_muted ?? false;
   }
 }
 

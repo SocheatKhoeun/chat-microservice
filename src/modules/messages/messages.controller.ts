@@ -32,6 +32,7 @@ import {
   ReactToMessageDto,
   SearchMessagesQueryDto,
   SendMessageDto,
+  UnreadMentionListDto,
 } from './messages.model';
 import { MessagesService } from './messages.service';
 
@@ -69,6 +70,27 @@ export class MessagesController {
       req.user.id,
       conversationHash,
       query,
+    );
+  }
+
+  @Get(':conversation_hash/mentions')
+  @ApiOperation({
+    summary:
+      'Pb1: your unread mentions in a conversation, oldest first (at most 100), for "next @". topic_hash narrows to one topic.',
+  })
+  @ApiOkResponse({ type: UnreadMentionListDto })
+  @ApiNotFoundResponse({ description: 'The conversation does not exist.' })
+  listUnreadMentions(
+    @Req() req: any,
+    @Param('conversation_hash') conversationHash: string,
+    @Query('topic_hash') topicHash?: string,
+  ) {
+    return this.messagesService.listUnreadMentions(
+      req.user.id,
+      conversationHash,
+      typeof topicHash === 'string' && topicHash
+        ? topicHash.slice(0, 64)
+        : undefined,
     );
   }
 
