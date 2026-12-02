@@ -21,6 +21,7 @@ import {
   conversationRoom,
   userRoom,
   SESSION_ENDED_EVENT,
+  joinReplayOn,
 } from '../../common/services/chat-events/chat-events.service';
 import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
@@ -52,6 +53,8 @@ interface SocketData {
   sid?: string;
   authenticated?: Promise<void>;
   typingIn?: Set<string>;
+  /** chat-join-gap: the message:new push sequence when the socket was accepted. */
+  pushSeqAtAccept?: number;
 }
 
 type AuthenticatedSocket = Socket<any, any, any, SocketData>;
@@ -159,6 +162,8 @@ export class ChatGateway
   }
 
   handleConnection(client: AuthenticatedSocket) {
+    // chat-join-gap: pushes after this one and before the room join are replayed to this socket once it joins
+    client.data.pushSeqAtAccept = this.chatEventsService.pushSeq();
     client.data.authenticated = this.authenticate(client);
   }
 
@@ -205,7 +210,11 @@ export class ChatGateway
 
       client.data.user = user;
       client.data.sid = payload.sid;
-      await client.join(userRoom(user.id));
+      // chat-join-gap: with the in-memory adapter the socket is in its room once join() returns, so a push after
+      // this read reaches it live and the ones since the accept are sent now (same tick: none in between, in order)
+      const joined = client.join(userRoom(user.id));
+      this.replayMissed(client, user.id);
+      await joined;
       await this.markOnline(user.id);
       await this.sendPresenceSnapshot(client, user.id);
     } catch (error) {
@@ -217,6 +226,28 @@ export class ChatGateway
       });
       client.disconnect(true);
     }
+  }
+
+  /** chat-join-gap: the message:new pushes this socket missed between its accept and its room join, once each. */
+  private replayMissed(client: AuthenticatedSocket, userId: string): number {
+    if (!joinReplayOn()) return 0;
+    const from = client.data.pushSeqAtAccept;
+    if (typeof from !== 'number') return 0;
+    const missed = this.chatEventsService.missedNew(
+      userId,
+      from,
+      this.chatEventsService.pushSeq(),
+    );
+    for (const payload of missed) client.emit('message:new', payload);
+    if (missed.length)
+      this.logger.log(
+        JSON.stringify({
+          event: 'chat.socket.join_replay',
+          user: userId,
+          replayed: missed.length,
+        }),
+      );
+    return missed.length;
   }
 
   async handleDisconnect(client: AuthenticatedSocket): Promise<void> {
