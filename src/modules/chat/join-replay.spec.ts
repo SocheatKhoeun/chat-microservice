@@ -46,13 +46,11 @@ async function harness(checkDelayMs = 1200): Promise<Harness> {
     ChatGateway;
   Object.assign(g, {
     jwtService: jwt,
-    settingService: { getSecret: async () => SECRET },
+    settingService: { getSecret: () => Promise.resolve(SECRET) },
     prismaService: {
       users: {
-        findUnique: async ({ where }: { where: { id: string } }) => ({
-          id: where.id,
-          oauth_client_id: 3,
-        }),
+        findUnique: ({ where }: { where: { id: string } }) =>
+          Promise.resolve({ id: where.id, oauth_client_id: 3 }),
       },
     },
     sessionCheck: {
@@ -64,11 +62,10 @@ async function harness(checkDelayMs = 1200): Promise<Harness> {
     chatEventsService: events,
     logger: new Logger('join-replay-spec'),
     onlineSocketCounts: new Map(),
-    markOnline: async () => undefined,
+    markOnline: () => Promise.resolve(),
     // like chat: the presence list is the last step of authenticate(), after the room join
-    sendPresenceSnapshot: async (client: {
-      emit: (e: string, p: unknown) => void;
-    }) => client.emit('presence:list', []),
+    sendPresenceSnapshot: (client: { emit: (e: string, p: unknown) => void }) =>
+      Promise.resolve(void client.emit('presence:list', [])),
   });
   nsp.on('connection', (s) => g.handleConnection(s as never));
   await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
@@ -84,10 +81,8 @@ async function harness(checkDelayMs = 1200): Promise<Harness> {
         SECRET,
         600,
       ),
-    close: async () => {
-      server.close();
-      await new Promise<void>((r) => http.close(() => r()));
-    },
+    // socket.io closes the http server too
+    close: () => new Promise<void>((r) => void server.close(() => r())),
   };
 }
 
@@ -209,14 +204,19 @@ describe('chat-join-gap: message:new pushed between accept and room join', () =>
   });
 });
 
+type Recording = {
+  recordNew: (m: string[], p: unknown, now?: number) => void;
+};
+/** The private recordNew of one ChatEventsService, typed. */
+const recorder =
+  (e: ChatEventsService) =>
+  (m: string[], p: unknown, now?: number): void =>
+    (e as unknown as Recording).recordNew(m, p, now);
+
 describe('ChatEventsService.missedNew bounds', () => {
   it('only pushes after the accept and up to the join, of that user', () => {
     const e = new ChatEventsService();
-    const rec = (
-      e as unknown as {
-        recordNew: (m: string[], p: unknown, now?: number) => void;
-      }
-    ).recordNew.bind(e);
+    const rec = recorder(e);
     rec(['B'], 1);
     const accept = e.pushSeq();
     rec(['B'], 2);
@@ -231,11 +231,7 @@ describe('ChatEventsService.missedNew bounds', () => {
 
   it('keeps JOIN_REPLAY_MS and JOIN_REPLAY_MAX at most; a socket gets JOIN_REPLAY_PER_SOCKET at most (the newest)', () => {
     const e = new ChatEventsService();
-    const rec = (
-      e as unknown as {
-        recordNew: (m: string[], p: unknown, now?: number) => void;
-      }
-    ).recordNew.bind(e);
+    const rec = recorder(e);
     const t0 = 1_000_000;
     rec(['B'], 'old', t0);
     rec(['B'], 'new', t0 + JOIN_REPLAY_MS + 1); // 'old' is past the window now
