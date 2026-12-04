@@ -62,6 +62,12 @@ export function schedulePollMs(
 export const SCHEDULE_STALE_MS = 2 * 60 * 1000;
 /** Rows sent per tick, oldest first. */
 export const SCHEDULE_BATCH = 50;
+/**
+ * sec P3 #6: at most this many due messages per sender per pass (default pass 5 s: under 1 a second, below the
+ * live send budget of 20 per 10 s). 100 messages queued for one minute go out over about 2 minutes, not as one
+ * burst, and one sender's backlog never holds up anyone else's.
+ */
+export const SCHEDULE_PER_SENDER = 4;
 
 type StoredAttachment = Omit<ResolvedAttachment, 'waveform'> & {
   waveform: string | null;
@@ -75,6 +81,8 @@ type ScheduledPayload = {
   quote?: { offset: number; length: number };
   mentions?: MentionInputDto[];
   attachments: StoredAttachment[];
+  /** sec P3 #4: the sender's "no preview" choice waits with the message (absent in older rows = a preview) */
+  link_preview?: boolean;
 };
 
 type Row = {
@@ -180,6 +188,7 @@ export class ScheduledMessagesService implements OnModuleInit, OnModuleDestroy {
       type: dto.type,
       replied_message_hash: dto.replied_message_hash,
       topic_hash: dto.topic_hash,
+      ...(dto.link_preview === false ? { link_preview: false } : {}),
       quote: dto.quote
         ? { offset: dto.quote.offset, length: dto.quote.length }
         : undefined,
@@ -299,13 +308,8 @@ export class ScheduledMessagesService implements OnModuleInit, OnModuleDestroy {
     let sent = 0;
     try {
       await this.settleStale(now);
-      const due = await this.prismaService.scheduled_messages.findMany({
-        where: { status: 'pending', send_at: { lte: now } },
-        orderBy: [{ send_at: 'asc' }, { id: 'asc' }],
-        take: SCHEDULE_BATCH,
-        include: withConversation,
-      });
-      for (const row of due) if (await this.dispatch(row)) sent++;
+      for (const row of await this.dueFairly(now))
+        if (await this.dispatch(row)) sent++;
     } catch (e) {
       this.logger.warn(
         `scheduled tick failed: ${e instanceof Error ? e.name : 'error'}`,
@@ -314,6 +318,28 @@ export class ScheduledMessagesService implements OnModuleInit, OnModuleDestroy {
       this.running = false;
     }
     return sent;
+  }
+
+  /** sec P3 #6: the senders who waited longest first, then each one's oldest few (SCHEDULE_PER_SENDER). */
+  private async dueFairly(now: Date): Promise<Row[]> {
+    const where = { status: 'pending' as const, send_at: { lte: now } };
+    const senders = await this.prismaService.scheduled_messages.groupBy({
+      by: ['sender_id'],
+      where,
+      orderBy: { _min: { send_at: 'asc' } },
+      take: Math.ceil(SCHEDULE_BATCH / SCHEDULE_PER_SENDER),
+    });
+    const out: Row[] = [];
+    for (const { sender_id } of senders)
+      out.push(
+        ...(await this.prismaService.scheduled_messages.findMany({
+          where: { ...where, sender_id },
+          orderBy: [{ send_at: 'asc' }, { id: 'asc' }],
+          take: SCHEDULE_PER_SENDER,
+          include: withConversation,
+        })),
+      );
+    return out;
   }
 
   /**
@@ -340,6 +366,7 @@ export class ScheduledMessagesService implements OnModuleInit, OnModuleDestroy {
         quote: p.quote,
         mentions: p.mentions,
         silent: row.is_silent,
+        link_preview: p.link_preview !== false,
       };
       const message = await this.messagesService.sendMessage(
         row.sender_id,

@@ -14,6 +14,9 @@ import {
   firstUrl,
   ipAllowed,
   parsePreview,
+  metaTags,
+  stripTags,
+  titleText,
   pinnedRequester,
 } from './link-preview.fetcher';
 import {
@@ -400,7 +403,19 @@ describe('service: flag, cache, storage, events', () => {
   };
   function make(on = true) {
     const rows: any[] = [];
+    // sec P3 #3: the message as the database holds it now (by default: as it was posted or edited)
+    const now: {
+      text: string | null;
+      deleted_at: Date | null;
+      fixed: boolean;
+    } = { text: null, deleted_at: null, fixed: false };
     const prisma = {
+      messages: {
+        findUnique: jest.fn(async () => ({
+          deleted_at: now.deleted_at,
+          ...encryptMessageContent(now.text),
+        })),
+      },
       message_link_previews: {
         upsert: jest.fn(async ({ create }: any) => rows.push(create)),
         deleteMany: jest.fn(async () => ({ count: rows.splice(0).length })),
@@ -419,7 +434,14 @@ describe('service: flag, cache, storage, events', () => {
       description: null,
     }));
     svc.fetcher = fetcher;
-    return { svc, prisma, events, rows, fetcher };
+    for (const k of ['attach', 'refresh'] as const) {
+      const real = svc[k].bind(svc) as (...a: unknown[]) => Promise<unknown>;
+      svc[k] = (async (m: { content?: string | null }, ...rest: unknown[]) => {
+        if (!now.fixed) now.text = m.content ?? null;
+        return real(m, ...rest);
+      }) as never;
+    }
+    return { svc, prisma, events, rows, fetcher, now };
   }
   it('off by default; off = no fetch at all and the lookup is 404', async () => {
     expect(linkPreviewOn({})).toBe(false);
@@ -519,6 +541,116 @@ describe('service: flag, cache, storage, events', () => {
         (c: any[]) => c[3].link_preview?.url,
       ),
     ).toEqual(['https://a.kh/', 'https://b.kh/']);
+  });
+
+  it('sec P3 #3: unsent while the link was fetched: nothing stored, nothing announced', async () => {
+    const t = make();
+    t.now.fixed = true;
+    t.now.text = 'see https://a.kh';
+    t.now.deleted_at = new Date();
+    expect(
+      await t.svc.attach(
+        { id: 1, hash: 'm1', content: 'see https://a.kh' },
+        room,
+      ),
+    ).toBe(false);
+    expect(t.prisma.message_link_previews.upsert).not.toHaveBeenCalled();
+    expect(t.events.broadcastToConversation).not.toHaveBeenCalled();
+  });
+
+  it('sec P3 #3: edited to another link while fetching: the late preview is dropped, the newer one is kept', async () => {
+    const t = make();
+    t.now.fixed = true;
+    t.now.text = 'now https://b.kh';
+    await t.svc.refresh(
+      { id: 1, hash: 'm1', content: 'old https://a.kh' },
+      room,
+    );
+    expect(t.prisma.message_link_previews.upsert).not.toHaveBeenCalled();
+    // stale is not "no link": the newer edit's own preview is never removed by the late one
+    expect(t.prisma.message_link_previews.deleteMany).not.toHaveBeenCalled();
+    expect(t.events.broadcastToConversation).not.toHaveBeenCalled();
+  });
+
+  it('sec P3 #3: unsent between the check and the write: taken back (by its own payload), never announced', async () => {
+    const t = make();
+    t.now.fixed = true;
+    t.now.text = 'https://a.kh';
+    t.prisma.messages.findUnique
+      .mockImplementationOnce(async () => encryptMessageContent('https://a.kh'))
+      .mockImplementationOnce(async () => ({
+        deleted_at: new Date(),
+        ...encryptMessageContent('https://a.kh'),
+      }));
+    expect(
+      await t.svc.attach({ id: 1, hash: 'm1', content: 'https://a.kh' }, room),
+    ).toBe(false);
+    expect(t.prisma.message_link_previews.upsert).toHaveBeenCalledTimes(1);
+    const del = t.prisma.message_link_previews.deleteMany.mock
+      .calls[0] as any[];
+    expect(del[0].where).toEqual({
+      message_id: 1,
+      payload: expect.any(String),
+    });
+    expect(t.events.broadcastToConversation).not.toHaveBeenCalled();
+  });
+
+  it('sec P3 #4: an edit with the preview turned off only removes (no fetch)', async () => {
+    const t = make();
+    await t.svc.attach({ id: 1, hash: 'm1', content: 'https://a.kh' }, room);
+    t.fetcher.mockClear();
+    await t.svc.refresh(
+      { id: 1, hash: 'm1', content: 'https://b.kh' },
+      room,
+      false,
+    );
+    expect(t.fetcher).not.toHaveBeenCalled();
+    expect(t.prisma.message_link_previews.deleteMany).toHaveBeenCalledTimes(1);
+    expect(
+      (t.events.broadcastToConversation.mock.calls.at(-1) as any[])[3]
+        .link_preview,
+    ).toBeNull();
+  });
+});
+
+describe('sec P3 #1 linear parsing (no ReDoS)', () => {
+  it('stripTags = replace(/<[^>]*>/g, " ") on random inputs', () => {
+    const abc = '<>a "/';
+    for (let n = 0; n < 3000; n++) {
+      let s = '';
+      for (let i = 0; i < n % 24; i++)
+        s += abc[Math.floor(Math.random() * abc.length)];
+      expect(stripTags(s)).toBe(s.replace(/<[^>]*>/g, ' '));
+    }
+  });
+
+  it('titleText and metaTags read normal heads as before', () => {
+    const head =
+      '<title lang="km">A &amp; B</title><meta name="x" content="a>b"><META property="og:title" content=\'T\'>';
+    expect(titleText(head)).toBe('A &amp; B');
+    expect(metaTags(head)).toEqual([
+      '<meta name="x" content="a>b">',
+      '<META property="og:title" content=\'T\'>',
+    ]);
+    expect(titleText('<title>no end')).toBeUndefined();
+    expect(metaTags('<meta a="unclosed>')).toEqual([]);
+  });
+
+  it.each([
+    [
+      'a value full of "<"',
+      `<meta property="og:title" content="${'<'.repeat(250_000)}">`,
+    ],
+    ['many <title with no end', '<title>' + '<title'.repeat(40_000)],
+    ['many <meta with no end', '<meta '.repeat(40_000)],
+    ['one long attribute name', `<meta ${'a'.repeat(250_000)}>`],
+    ['an unclosed quote', `<meta a="${'x'.repeat(250_000)}`],
+    ['many "<" in the head', '<'.repeat(260_000)],
+  ])('256 KB of %s parses in well under a second', (_n, html) => {
+    const t0 = Date.now();
+    parsePreview(html, new URL('https://a.kh'));
+    cleanText(html, 300);
+    expect(Date.now() - t0).toBeLessThan(500);
   });
 });
 

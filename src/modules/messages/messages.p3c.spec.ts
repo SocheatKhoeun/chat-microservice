@@ -10,6 +10,7 @@ import {
 import { WsSendMessageDto } from '../chat/chat.model';
 import {
   ScheduledMessagesService,
+  SCHEDULE_PER_SENDER,
   SCHEDULE_STALE_MS,
   failureCode,
   schedulePollMs,
@@ -74,9 +75,25 @@ function table() {
     count: jest.fn(
       async ({ where }: any) => rows.filter((r) => match(r, where)).length,
     ),
-    findMany: jest.fn(async ({ where }: any) =>
-      rows.filter((r) => match(r, where)),
+    findMany: jest.fn(async ({ where, take }: any) =>
+      rows
+        .filter((r) => match(r, where))
+        .sort((a, b) => +a.send_at - +b.send_at || a.id - b.id)
+        .slice(0, take ?? Infinity),
     ),
+    // sec P3 #6: senders with due rows, the longest-waiting first
+    groupBy: jest.fn(async ({ where, take }: any) => {
+      const first = new Map<string, number>();
+      for (const r of rows.filter((x) => match(x, where)))
+        first.set(
+          r.sender_id,
+          Math.min(first.get(r.sender_id) ?? Infinity, +r.send_at),
+        );
+      return [...first]
+        .sort((a, b) => a[1] - b[1])
+        .slice(0, take ?? Infinity)
+        .map(([sender_id]) => ({ sender_id }));
+    }),
     findFirst: jest.fn(
       async ({ where }: any) => rows.find((r) => match(r, where)) ?? null,
     ),
@@ -516,5 +533,43 @@ describe('B22 silent send', () => {
     const n = (chatRateLimiter.assert as jest.Mock).mock.calls.length;
     await t.svc.tick(new Date(NOW.getTime() + 61_000));
     expect((chatRateLimiter.assert as jest.Mock).mock.calls.length).toBe(n);
+  });
+});
+
+describe('sec P3 #6 scheduled sends: a few per sender per pass, fairly', () => {
+  it('10 due for one sender and 1 for another: 4 + 1, then 4, then 2; the other is not held up', async () => {
+    const t = make();
+    for (let i = 0; i < 10; i++) await queue(t);
+    await t.svc.schedule(
+      'sok',
+      'c',
+      { content: TEXT, send_at: later(60_001) },
+      NOW,
+    );
+    const at = new Date(NOW.getTime() + 61_000);
+    expect(await t.svc.tick(at)).toBe(SCHEDULE_PER_SENDER + 1);
+    expect(t.sched.rows.some((r) => r.sender_id === 'sok')).toBe(false);
+    expect(await t.svc.tick(at)).toBe(4);
+    expect(await t.svc.tick(at)).toBe(2);
+    expect(await t.svc.tick(at)).toBe(0);
+  });
+
+  it('the oldest of each sender go first', async () => {
+    const t = make();
+    const first = await queue(t, { send_at: later(10_000) });
+    for (let i = 0; i < 5; i++) await queue(t);
+    await t.svc.tick(new Date(NOW.getTime() + 61_000));
+    expect(t.create.mock.calls[0][0].data.hash).toBe(first.hash);
+  });
+});
+
+describe('sec P3 #4 scheduled: the "no preview" choice waits with the message', () => {
+  it('link_preview false is kept in the sealed payload and passed to the send', async () => {
+    const t = make();
+    const spy = jest.spyOn(t.msgs, 'sendMessage');
+    await queue(t, { content: 'see https://a.kh', link_preview: false });
+    await queue(t, { content: 'see https://b.kh' });
+    await t.svc.tick(new Date(NOW.getTime() + 61_000));
+    expect(spy.mock.calls.map((c) => c[2].link_preview)).toEqual([false, true]);
   });
 });
