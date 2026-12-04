@@ -280,6 +280,8 @@ export class AttachmentsService {
   /**
    * P1d: may this viewer open this stored file now? Its own upload (the signed path names the uploader), or a file in
    * a message that is not deleted, in a conversation the viewer has not left. Checked on every open.
+   * chat-avatar-members-mayopen: also the photo of a conversation the viewer is an active member of (avatar_url holds
+   * the uploader's signed path; before, only the uploader could open the group photo).
    */
   async mayOpen(viewerId: string, path: string): Promise<boolean> {
     const own = verifyUploadPath(
@@ -300,7 +302,16 @@ export class AttachmentsService {
       },
       select: { id: true },
     });
-    return !!hit;
+    if (hit) return true;
+    const avatarOf = await this.prisma.conversation_members.findFirst({
+      where: {
+        user_id: viewerId,
+        left_at: null,
+        conversation: { avatar_url: path },
+      },
+      select: { id: true },
+    });
+    return !!avatarOf;
   }
 
   /**
