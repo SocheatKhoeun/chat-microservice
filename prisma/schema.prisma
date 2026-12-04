@@ -68,6 +68,7 @@ model users {
   pinned_messages        messages[]             @relation("MessagePinner")
   original_sent_messages messages[]             @relation("MessageOriginalSender")
   message_reactions      message_reactions[]
+  message_hides          message_hides[]
   message_reads          message_reads[]
   message_deliveries     message_deliveries[]
   calls                  calls[]
@@ -179,6 +180,7 @@ model messages {
   attachments     message_attachments[]
   mentions        message_mentions[]
   saves           message_saves[]
+  hides           message_hides[]
 
   @@index([conversation_id, id])
   @@index([topic_id, id])
@@ -197,8 +199,25 @@ model message_reactions {
   message messages @relation(fields: [message_id], references: [id], onDelete: Cascade)
   user    users    @relation(fields: [user_id], references: [id])
 
-  @@unique([message_id, user_id])
+  /// P3a B9: several reactions per user, one row per emoji (the reaction column is utf8mb4_bin: under unicode_ci
+  /// most emoji compare equal)
+  @@unique([message_id, user_id, reaction])
   @@map("message_reactions")
+}
+
+/// P3a B7 "delete for me": the message stays for everyone else; this user no longer sees it.
+model message_hides {
+  id         Int      @id @default(autoincrement())
+  message_id Int
+  user_id    String   @db.VarChar(255)
+  created_at DateTime @default(now())
+
+  message messages @relation(fields: [message_id], references: [id], onDelete: Cascade)
+  user    users    @relation(fields: [user_id], references: [id])
+
+  @@unique([message_id, user_id])
+  @@index([user_id])
+  @@map("message_hides")
 }
 
 /// Pb1 mentions (CEO Yes 2026-11-30): who a group message mentions, as ids and UTF-16 ranges of the message text only.

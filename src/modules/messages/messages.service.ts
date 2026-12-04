@@ -11,6 +11,7 @@ import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
 import { ChatEventsService } from '../../common/services/chat-events/chat-events.service';
 import { generateHash } from '../../common/utils/generate-hash.util';
+import { isUniqueConstraintViolation } from '../../common/utils/prisma-error.util';
 import {
   uploadProofKey,
   verifyUploadPath,
@@ -99,6 +100,15 @@ export function attachmentMeta(
 /** P0 search bounds: max rows decrypted per call, max results per page. */
 export const SEARCH_SCAN_MAX = 2000;
 export const SEARCH_LIMIT_MAX = 50;
+
+/** P3a B9: how many different emoji one user may put on one message (Telegram allows 1-3). */
+export const REACTIONS_PER_USER_MAX = 3;
+
+/** P3a B7: messages this user hid with "delete for me" are left out of everything they list or count. */
+export const notHiddenFor = (userId: string) =>
+  ({
+    hides: { none: { user_id: userId } },
+  }) satisfies Prisma.messagesWhereInput;
 
 @Injectable()
 export class MessagesService {
@@ -383,6 +393,7 @@ export class MessagesService {
       where: {
         ...topicWhere,
         conversation_id: conversation.id,
+        ...notHiddenFor(currentUserId),
         ...(query.cursor ? { id: { lt: query.cursor } } : {}),
       },
       include: {
@@ -460,6 +471,7 @@ export class MessagesService {
         AND: [scope, { OR: [{ topic_id: null }, { topic: { status: 1 } }] }],
         deleted_at: null,
         message_conent: { not: null },
+        ...notHiddenFor(currentUserId),
         ...(query.cursor ? { id: { lt: query.cursor } } : {}),
       },
       select: { id: true, message_conent: true, message_key: true },
@@ -526,24 +538,66 @@ export class MessagesService {
         'Cannot react to a deleted message!||មិនអាចធ្វើប្រតិកម្មចំពោះសារដែលបានលុបទេ!',
       );
 
-    const reaction = await this.prismaService.message_reactions.upsert({
-      where: {
-        message_id_user_id: { message_id: message.id, user_id: currentUserId },
-      },
-      update: { reaction: dto.reaction },
-      create: {
-        hash: generateHash(),
-        message_id: message.id,
-        user_id: currentUserId,
-        reaction: dto.reaction,
-      },
-    });
+    const mine = { message_id: message.id, user_id: currentUserId };
+    const key = {
+      message_id_user_id_reaction: { ...mine, reaction: dto.reaction },
+    };
+    const create = {
+      hash: generateHash(),
+      ...mine,
+      reaction: dto.reaction,
+    };
+    let reaction: Awaited<
+      ReturnType<typeof this.prismaService.message_reactions.create>
+    >;
+    if (dto.add) {
+      // P3a B9: add next to my other emoji (the same one again changes nothing)
+      const had = await this.prismaService.message_reactions.findMany({
+        where: mine,
+      });
+      const same = had.find((r) => r.reaction === dto.reaction);
+      if (same) return new MessageReactionDto(same);
+      if (had.length >= REACTIONS_PER_USER_MAX)
+        throw new BadRequestException({
+          statusCode: 400,
+          code: 'REACTION_LIMIT',
+          message: `At most ${REACTIONS_PER_USER_MAX} reactions per message!||អាចដាក់ប្រតិកម្មបានច្រើនបំផុត ${REACTIONS_PER_USER_MAX} ក្នុងមួយសារ!`,
+        });
+      try {
+        reaction = await this.prismaService.message_reactions.create({
+          data: create,
+        });
+      } catch (e) {
+        // a second tap at the same moment: the first one's row is the answer
+        if (!isUniqueConstraintViolation(e)) throw e;
+        return new MessageReactionDto(
+          await this.prismaService.message_reactions.findUniqueOrThrow({
+            where: key,
+          }),
+        );
+      }
+    } else {
+      // the app 1.3.1 contract: this emoji becomes my only reaction on the message
+      const [, row] = await this.prismaService.$transaction([
+        this.prismaService.message_reactions.deleteMany({
+          where: { ...mine, reaction: { not: dto.reaction } },
+        }),
+        this.prismaService.message_reactions.upsert({
+          where: key,
+          update: {},
+          create,
+        }),
+      ]);
+      reaction = row;
+    }
 
     this.broadcastToConversation(conversation, 'reaction:added', {
       conversation_hash: conversationHash,
       message_hash: messageHash,
       user_id: currentUserId,
       reaction: reaction.reaction,
+      // P3a: false = this replaced the user's reactions (as before); true = added next to them
+      add: dto.add === true,
     });
 
     return new MessageReactionDto(reaction);
@@ -553,6 +607,7 @@ export class MessagesService {
     currentUserId: string,
     conversationHash: string,
     messageHash: string,
+    only?: string,
   ): Promise<void> {
     const conversation = await this.conversationsService.assertMembership(
       conversationHash,
@@ -561,7 +616,12 @@ export class MessagesService {
     const message = await this.getOwnedMessage(conversation.id, messageHash);
 
     const deleted = await this.prismaService.message_reactions.deleteMany({
-      where: { message_id: message.id, user_id: currentUserId },
+      where: {
+        message_id: message.id,
+        user_id: currentUserId,
+        // P3a B9: one emoji only (the column is binary, so the match is exact)
+        ...(only !== undefined ? { reaction: only } : {}),
+      },
     });
 
     if (deleted.count === 0) return; // nothing to remove — idempotent, not an error
@@ -570,7 +630,36 @@ export class MessagesService {
       conversation_hash: conversationHash,
       message_hash: messageHash,
       user_id: currentUserId,
+      // P3a: the emoji removed; null = all of this user's reactions (as before)
+      reaction: only ?? null,
     });
+  }
+
+  /**
+   * P3a B7 "delete for me": any message the member can see disappears for them only (others, and the sender's own
+   * unsend, are untouched). Idempotent. The user's other devices hear message:hidden in their user room only.
+   */
+  async hideMessage(
+    currentUserId: string,
+    conversationHash: string,
+    messageHash: string,
+  ): Promise<void> {
+    const conversation = await this.conversationsService.assertMembership(
+      conversationHash,
+      currentUserId,
+    );
+    const message = await this.getOwnedMessage(conversation.id, messageHash);
+    const made = await this.prismaService.message_hides.createMany({
+      data: [{ message_id: message.id, user_id: currentUserId }],
+      skipDuplicates: true,
+    });
+    if (made.count === 0) return;
+    this.chatEventsService.safeBroadcast(() =>
+      this.chatEventsService.notifyUser(currentUserId, 'message:hidden', {
+        conversation_hash: conversationHash,
+        message_hash: messageHash,
+      }),
+    );
   }
 
   async markDelivered(
@@ -681,7 +770,11 @@ export class MessagesService {
     );
 
     const found = await this.prismaService.messages.findMany({
-      where: { conversation_id: conversation.id, is_pinned: true },
+      where: {
+        conversation_id: conversation.id,
+        is_pinned: true,
+        ...notHiddenFor(currentUserId),
+      },
       include: {
         replied_message: true,
         attachments: true,
@@ -981,7 +1074,11 @@ export class MessagesService {
       conversation_id: conversation.id,
       mentioned_user_id: currentUserId,
       read_at: null,
-      message: { deleted_at: null, ...topicWhere },
+      message: {
+        deleted_at: null,
+        ...topicWhere,
+        ...notHiddenFor(currentUserId),
+      },
     };
     const [rows, grouped] = await Promise.all([
       this.prismaService.message_mentions.findMany({
