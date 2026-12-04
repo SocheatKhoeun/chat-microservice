@@ -708,7 +708,12 @@ type MessageInput = Pick<
   | 'topic_id'
   | 'created_at'
 > &
-  Partial<Pick<messages, 'quote_offset' | 'quote_length' | 'is_silent'>> & {
+  Partial<
+    Pick<
+      messages,
+      'quote_offset' | 'quote_length' | 'is_silent' | 'contact_user_id'
+    >
+  > & {
     /** P3d */
     poll?: PollRow | null;
     /** P3e */
@@ -749,6 +754,31 @@ export class MessageMentionDto {
     this.offset = m.text_offset;
     this.length = m.text_length;
   }
+}
+
+/** P3j B25: the shared contact's chat id (the OMS officer id); never a name, phone or id number. */
+export class ContactRefDto {
+  @ApiProperty() user_id!: string;
+}
+
+/** P3j B25: the trusted client (OMS api) shares an officer contact into a conversation for one of its users. */
+export class ServerSendContactDto {
+  @ApiProperty({
+    description: 'The sending user (a member of the conversation).',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  sender_id!: string;
+
+  @ApiProperty({
+    description:
+      "The shared officer's chat id; OMS checked that the sender may see this officer.",
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  contact_user_id!: string;
 }
 
 export class MessageResponseDto implements Pick<
@@ -883,6 +913,14 @@ export class MessageResponseDto implements Pick<
   link_preview: LinkPreviewDto | null;
 
   @ApiProperty({
+    type: ContactRefDto,
+    nullable: true,
+    description:
+      'P3j B25: a shared officer contact (only its chat id). The card (name, position, unit, photo) comes from OMS GET v2/admin/chat/contact-card/:officerId for each viewer; "unavailable" when OMS answers 404.',
+  })
+  contact: ContactRefDto | null;
+
+  @ApiProperty({
     description:
       'Whether this message is pinned in its conversation. Distinct from pinning a *conversation* to the top of the inbox.',
   })
@@ -940,6 +978,10 @@ export class MessageResponseDto implements Pick<
     this.link_preview = message.deleted_at
       ? null
       : openLinkPreview(message.link_preview);
+    this.contact =
+      message.contact_user_id && !message.deleted_at
+        ? { user_id: message.contact_user_id }
+        : null;
     this.poll =
       message.poll && !message.deleted_at
         ? pollView(message.poll, {

@@ -177,6 +177,10 @@ model messages {
   /// P3c B22: sent silently (no sound on the members' devices, no mobile push)
   is_silent Boolean @default(false)
 
+  /// P3j B25: a shared officer contact: only the officer's chat id (never a name, phone or id number); set only by
+  /// the trusted client (OMS api), which checks the sender's scope; each viewer's card is built by OMS per viewer
+  contact_user_id String? @db.VarChar(255)
+
   /// P3d B23: set when this message is a poll or quiz (its content is the readable fallback)
   poll message_polls?
 

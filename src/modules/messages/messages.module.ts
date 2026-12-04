@@ -12,6 +12,8 @@ import { ScheduledMessagesService } from './scheduled-messages.service';
 import { PollsService } from './polls.service';
 import { LinkPreviewService } from './link-preview.service';
 import { LinkPreviewController } from './link-preview.controller';
+import { ContactCardController } from './contact-card.controller';
+import { OauthGuard } from '../../common/guards/oauth/oauth.guard';
 import { MediaGalleryService } from './media-gallery.service';
 import { MentionPushService } from '../../common/services/mention-push/mention-push.service';
 import { AttachmentsService } from '../attachments/attachments.service';
@@ -23,7 +25,12 @@ import { AttachmentsService } from '../attachments/attachments.service';
     ChatEventsModule,
     BlocksModule,
   ],
-  controllers: [MessagesController, LinkPreviewController],
+  // P3j: ContactCardController (trusted client, CHAT_CONTACT_CARD=on)
+  controllers: [
+    MessagesController,
+    LinkPreviewController,
+    ContactCardController,
+  ],
   providers: [
     MessagesService,
     // P3c: scheduled send (queue + timer)
@@ -37,6 +44,7 @@ import { AttachmentsService } from '../attachments/attachments.service';
     PrismaService,
     SettingService,
     OauthJwtGuard,
+    OauthGuard,
     MentionPushService,
     // C4: reads a PDF's stored preview on send
     AttachmentsService,
