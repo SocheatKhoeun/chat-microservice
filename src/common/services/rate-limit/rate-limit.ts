@@ -25,6 +25,8 @@ export const RATE_DEFAULTS = {
   gif: { limit: 30, windowS: 60 },
   // its media route: a picker page shows up to 50 previews, so a few pages a minute fit
   gif_media: { limit: 600, windowS: 60 },
+  // P3e link preview lookups from the composer (a miss costs a fetch of another site)
+  link_preview: { limit: 30, windowS: 60 },
 } as const;
 
 export type RateAction = keyof typeof RATE_DEFAULTS;
@@ -44,6 +46,8 @@ export const RATE_LIMITED_MESSAGE: Record<RateAction, string> = {
   gif: 'Too many GIF searches. Please wait a moment!||ស្វែងរក GIF ច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
   gif_media:
     'Too many GIFs loaded. Please wait a moment!||ផ្ទុក GIF ច្រើនពេក។ សូមរង់ចាំបន្តិច!',
+  link_preview:
+    'Too many link previews. Please wait a moment!||មើលតំណជាមុនច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
 };
 
 const positiveInt = (raw: string | undefined, fallback: number): number => {

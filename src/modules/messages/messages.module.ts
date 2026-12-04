@@ -10,6 +10,8 @@ import { MessagesController } from './messages.controller';
 import { MessagesService } from './messages.service';
 import { ScheduledMessagesService } from './scheduled-messages.service';
 import { PollsService } from './polls.service';
+import { LinkPreviewService } from './link-preview.service';
+import { LinkPreviewController } from './link-preview.controller';
 import { MentionPushService } from '../../common/services/mention-push/mention-push.service';
 import { AttachmentsService } from '../attachments/attachments.service';
 
@@ -20,13 +22,15 @@ import { AttachmentsService } from '../attachments/attachments.service';
     ChatEventsModule,
     BlocksModule,
   ],
-  controllers: [MessagesController],
+  controllers: [MessagesController, LinkPreviewController],
   providers: [
     MessagesService,
     // P3c: scheduled send (queue + timer)
     ScheduledMessagesService,
     // P3d: polls and quizzes
     PollsService,
+    // P3e: link previews (CHAT_LINK_PREVIEW=on)
+    LinkPreviewService,
     PrismaService,
     SettingService,
     OauthJwtGuard,
