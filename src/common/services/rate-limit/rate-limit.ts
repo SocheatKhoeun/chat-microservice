@@ -21,6 +21,10 @@ export const RATE_DEFAULTS = {
   // is chatty during setup (dozens of ICE candidates per peer) but bounded
   call_invite: { limit: 5, windowS: 60 },
   call_signal: { limit: 300, windowS: 60 },
+  // P3 T2 GIF search proxy: every search that misses the cache costs a provider call on the CEO's key
+  gif: { limit: 30, windowS: 60 },
+  // its media route: a picker page shows up to 50 previews, so a few pages a minute fit
+  gif_media: { limit: 600, windowS: 60 },
 } as const;
 
 export type RateAction = keyof typeof RATE_DEFAULTS;
@@ -37,6 +41,9 @@ export const RATE_LIMITED_MESSAGE: Record<RateAction, string> = {
     'Too many calls started. Please wait a moment!||ចាប់ផ្ដើមការហៅច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
   call_signal:
     'Too many call updates. Please wait a moment!||ការហៅផ្ញើទិន្នន័យច្រើនពេក។ សូមរង់ចាំបន្តិច!',
+  gif: 'Too many GIF searches. Please wait a moment!||ស្វែងរក GIF ច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
+  gif_media:
+    'Too many GIFs loaded. Please wait a moment!||ផ្ទុក GIF ច្រើនពេក។ សូមរង់ចាំបន្តិច!',
 };
 
 const positiveInt = (raw: string | undefined, fallback: number): number => {

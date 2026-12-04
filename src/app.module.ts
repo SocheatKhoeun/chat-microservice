@@ -13,6 +13,7 @@ import { FoldersModule } from './modules/folders/folders.module';
 import { TopicsModule } from './modules/topics/topics.module';
 import { HealthModule } from './modules/health/health.module';
 import { PersonalModule } from './modules/personal/personal.module';
+import { GifsModule } from './modules/gifs/gifs.module';
 import { RequestLogMiddleware } from './common/middleware/request-log.middleware';
 
 @Module({
@@ -31,6 +32,7 @@ import { RequestLogMiddleware } from './common/middleware/request-log.middleware
     FoldersModule,
     TopicsModule,
     HealthModule,
+    GifsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
