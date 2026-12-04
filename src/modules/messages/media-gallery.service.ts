@@ -12,6 +12,7 @@ import {
   MessageListResponseDto,
   MessageResponseDto,
 } from './messages.model';
+import { LINK_RE, MEDIA_KIND_WHERE } from './media-kinds';
 import {
   POLL_INCLUDE,
   SEARCH_LIMIT_MAX,
@@ -19,19 +20,8 @@ import {
   notHiddenFor,
 } from './messages.service';
 
-/** P3f C15: which attachments each gallery tab shows (a voice note is an audio file with is_voice). */
-export const MEDIA_KIND_WHERE: Record<
-  Exclude<MediaKind, 'links'>,
-  Prisma.message_attachmentsWhereInput
-> = {
-  media: { file_type: { in: ['image', 'video'] } },
-  files: { file_type: 'file' },
-  voice: { file_type: 'audio', is_voice: true },
-  audio: { file_type: 'audio', is_voice: false },
-};
-
-/** An http(s) link in a message's text (the same rule the composer and P3e use: scheme first). */
-const LINK_RE = /\bhttps?:\/\/[^\s<>"']+/i;
+// P3i: the kind map and the link rule live in media-kinds.ts (shared with the search type filter)
+export { MEDIA_KIND_WHERE } from './media-kinds';
 
 const MESSAGE_INCLUDE = {
   replied_message: true,

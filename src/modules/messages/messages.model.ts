@@ -625,6 +625,15 @@ export class SearchMessagesQueryDto {
   @Min(1)
   @Max(50)
   limit?: number;
+
+  @ApiPropertyOptional({
+    enum: ['media', 'files', 'voice', 'audio', 'links'],
+    description:
+      'P3i: only messages of this kind (the shared-media tabs): media = photos and videos, files = documents, voice = voice notes, audio = other audio (these match the caption or the file name), links = messages with an http(s) link.',
+  })
+  @IsOptional()
+  @IsIn(['media', 'files', 'voice', 'audio', 'links'])
+  type?: MediaKind;
 }
 
 type RepliedMessageInput = Pick<
