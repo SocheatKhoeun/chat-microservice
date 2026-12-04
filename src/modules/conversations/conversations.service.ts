@@ -144,6 +144,8 @@ export class ConversationsService {
     const unreadMessage = {
       sender_id: { not: currentUserId },
       reads: { none: { user_id: currentUserId } },
+      // P3a B7: a message hidden "for me" is not unread
+      hides: { none: { user_id: currentUserId } },
       // skip messages in a deleted topic
       OR: [{ topic_id: null }, { topic: { status: 1 } }],
     };
@@ -208,6 +210,7 @@ export class ConversationsService {
             some: {
               sender_id: { not: currentUserId },
               reads: { none: { user_id: currentUserId } },
+              hides: { none: { user_id: currentUserId } },
               OR: [{ topic_id: null }, { topic: { status: 1 } }],
             },
           },
@@ -310,6 +313,7 @@ export class ConversationsService {
             some: {
               sender_id: { not: currentUserId },
               reads: { none: { user_id: currentUserId } },
+              hides: { none: { user_id: currentUserId } },
               // skip messages in a deleted topic
               OR: [{ topic_id: null }, { topic: { status: 1 } }],
             },
@@ -334,7 +338,11 @@ export class ConversationsService {
           include: {
             members: true,
             messages: {
-              where: { OR: [{ topic_id: null }, { topic: { status: 1 } }] },
+              where: {
+                OR: [{ topic_id: null }, { topic: { status: 1 } }],
+                // P3a B7: the last message I did not hide
+                hides: { none: { user_id: currentUserId } },
+              },
               orderBy: { id: 'desc' },
               take: 1,
               include: {
@@ -408,6 +416,7 @@ export class ConversationsService {
         conversation_id: { in: conversationIds },
         sender_id: { not: currentUserId },
         reads: { none: { user_id: currentUserId } },
+        hides: { none: { user_id: currentUserId } },
         // skip messages in a deleted topic
         OR: [{ topic_id: null }, { topic: { status: 1 } }],
       },
@@ -433,6 +442,7 @@ export class ConversationsService {
         read_at: null,
         message: {
           deleted_at: null,
+          hides: { none: { user_id: currentUserId } },
           OR: [{ topic_id: null }, { topic: { status: 1 } }],
         },
       },

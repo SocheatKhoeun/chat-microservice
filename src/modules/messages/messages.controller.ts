@@ -22,6 +22,7 @@ import {
 } from '@nestjs/swagger';
 import { OauthJwtGuard } from '../../common/guards/oauth-jwt/oauth-jwt.guard';
 import {
+  DeleteMessageQueryDto,
   EditMessageDto,
   ForwardMessageDto,
   ListMessagesQueryDto,
@@ -30,6 +31,7 @@ import {
   MessageReactionDto,
   MessageResponseDto,
   ReactToMessageDto,
+  RemoveReactionQueryDto,
   SearchMessagesQueryDto,
   SendMessageDto,
   UnreadMentionListDto,
@@ -157,15 +159,26 @@ export class MessagesController {
 
   @Delete(':conversation_hash/:message_hash')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Delete (unsend) your own message.' })
+  @ApiOperation({
+    summary:
+      'Delete (unsend) your own message; with ?for=me, hide any message for you only (P3a).',
+  })
   @ApiNoContentResponse()
   deleteMessage(
     @Req() req: any,
     @Param('conversation_hash') conversationHash: string,
     @Param('message_hash') messageHash: string,
+    @Query() query: DeleteMessageQueryDto,
   ) {
+    const userId = req.user.id as string;
+    if (query.for === 'me')
+      return this.messagesService.hideMessage(
+        userId,
+        conversationHash,
+        messageHash,
+      );
     return this.messagesService.deleteMessage(
-      req.user.id,
+      userId,
       conversationHash,
       messageHash,
     );
@@ -245,7 +258,7 @@ export class MessagesController {
   @Post(':conversation_hash/:message_hash/reactions')
   @ApiOperation({
     summary:
-      'React to a message. Replaces any existing reaction from you on it.',
+      'React to a message. Replaces your reactions on it, or with add=true adds this one (P3a).',
   })
   @ApiOkResponse({ type: MessageReactionDto })
   react(
@@ -264,17 +277,22 @@ export class MessagesController {
 
   @Delete(':conversation_hash/:message_hash/reactions')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Remove your reaction from a message.' })
+  @ApiOperation({
+    summary:
+      'Remove your reactions from a message; with ?reaction=<emoji>, only that one (P3a).',
+  })
   @ApiNoContentResponse()
   unreact(
     @Req() req: any,
     @Param('conversation_hash') conversationHash: string,
     @Param('message_hash') messageHash: string,
+    @Query() query: RemoveReactionQueryDto,
   ) {
     return this.messagesService.removeReaction(
       req.user.id,
       conversationHash,
       messageHash,
+      query.reaction,
     );
   }
 }

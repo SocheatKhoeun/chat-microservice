@@ -5,6 +5,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -330,6 +331,39 @@ export class ReactToMessageDto {
   @IsNotEmpty()
   @MaxLength(32)
   reaction!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'P3a: true adds this emoji next to your other reactions (at most REACTIONS_PER_USER_MAX, the same emoji twice is a no-op). Absent or false: replaces all your reactions on this message (the app 1.3.1 behaviour).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  add?: boolean;
+}
+
+/** P3a B9: DELETE .../reactions?reaction=<emoji> removes that one; without it, all of yours (as before). */
+export class RemoveReactionQueryDto {
+  @ApiPropertyOptional({
+    description: 'Remove only this emoji. Absent: all your reactions.',
+    maxLength: 32,
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(32)
+  reaction?: string;
+}
+
+/** P3a B7: DELETE .../:message_hash?for=me hides the message for you only; absent or everyone: unsend (as before). */
+export class DeleteMessageQueryDto {
+  @ApiPropertyOptional({
+    description:
+      'me = delete for me (any message you can see; others still see it). everyone or absent = unsend your own message.',
+    enum: ['me', 'everyone'],
+  })
+  @IsOptional()
+  @IsIn(['me', 'everyone'])
+  for?: 'me' | 'everyone';
 }
 
 export class EditMessageDto {
