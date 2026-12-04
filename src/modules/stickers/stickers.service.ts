@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
   ForbiddenException,
   HttpException,
   Injectable,
@@ -25,6 +24,7 @@ import type { MessageResponseDto } from '../messages/messages.model';
 import { MessagesService } from '../messages/messages.service';
 import {
   STICKER_IMAGE_MESSAGE,
+  type StickerImage,
   StickerImageInvalid,
   readStickerImage,
 } from './sticker-image';
@@ -47,6 +47,12 @@ type StickerFull = Prisma.stickersGetPayload<object>;
 
 const err = (status: number, code: string, message: string) =>
   new HttpException({ statusCode: status, code, message }, status);
+
+/** The fields a PATCH set (for the audit line; never their values). */
+const changed = (dto: object) =>
+  Object.entries(dto)
+    .filter(([, v]) => v !== undefined)
+    .map(([k]) => k);
 
 const NOT_FOUND = () =>
   new NotFoundException({
@@ -379,7 +385,7 @@ export class StickersService {
     });
     this.log('chat.sticker.pack_updated', userId, {
       pack: pack.hash,
-      fields: Object.keys(dto).filter((k) => (dto as any)[k] !== undefined),
+      fields: changed(dto),
     });
     return this.adminPackView(
       updated,
@@ -442,7 +448,7 @@ export class StickersService {
       );
     if (!file?.buffer?.length)
       throw err(400, 'STICKER_TYPE', STICKER_IMAGE_MESSAGE.STICKER_TYPE);
-    let img;
+    let img: StickerImage;
     try {
       img = readStickerImage(file.buffer);
     } catch (e) {
@@ -584,7 +590,7 @@ export class StickersService {
     this.log('chat.sticker.updated', userId, {
       pack: pack.hash,
       sticker: sticker.hash,
-      fields: Object.keys(dto).filter((k) => (dto as any)[k] !== undefined),
+      fields: changed(dto),
     });
     return this.adminStickerView(
       updated,
