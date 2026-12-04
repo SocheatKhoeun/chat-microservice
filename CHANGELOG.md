@@ -21,6 +21,11 @@
   is additive (2 tables, 7 columns, no DROP).
 
 ### Security
+- The TURN shared secret (`settings.turn_secret`) is sealed at rest (chat-turn-secret-at-rest, 2026-12-05): AES-256-GCM
+  under the keyring KEK (`CHAT_MESSAGE_KEYS_FILE`), stored as `t1.<keyId>.<base64>` with its own AAD, like the GIF key.
+  An old plain row is sealed once at boot (or on its next read), compare-and-swap on the old value; without a keyring
+  it keeps working with a `chat.turn.secret` warning. A sealed row that does not open (wrong KEK, lost key id) answers
+  503 `CALLS_NOT_CONFIGURED`. Logs carry events only; only the derived time-limited HMAC credentials leave the server.
 - Chat tokens come only from the OMS api (CEO decision 1, 2026-11-29). Every access token is signed and checked with
   issuer `moi-chat`, audience `moi-chat-client`, HS256 only, and an `exp`; a token without them (one signed before
   this change) is refused, so clients log in again. Token life is capped at `CHAT_TOKEN_MAX_TTL_SEC` (default 900 s).

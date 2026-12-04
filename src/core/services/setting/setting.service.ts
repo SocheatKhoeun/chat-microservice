@@ -1,6 +1,7 @@
 import {
   Injectable,
   InternalServerErrorException,
+  OnApplicationBootstrap,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -9,6 +10,15 @@ import {
   fileTicketKey,
   signFileTicket,
 } from '../../../common/utils/file-ticket.util';
+import { messageKeyring } from '../../../common/utils/message-keyring';
+import {
+  isSealedTurnSecret,
+  openTurnSecret,
+  sealTurnSecret,
+  SETTING_VALUE_MAX,
+} from './turn-secret-seal';
+
+export const TURN_SECRET_KEY = 'turn_secret';
 
 /**
  * A feature whose settings are missing is switched off on this deployment, not broken: callers get
@@ -23,8 +33,70 @@ export function notConfigured(
 }
 
 @Injectable()
-export class SettingService {
+export class SettingService implements OnApplicationBootstrap {
   constructor(private readonly prismaService: PrismaService) {}
+
+  /** Logs events and problems only: never the secret, sealed or not. */
+  private log(line: Record<string, string>) {
+    console.log(JSON.stringify({ event: 'chat.turn.secret', ...line }));
+  }
+
+  /** chat-turn-secret-at-rest: a plain turn_secret left from before is sealed once, at boot. */
+  async onApplicationBootstrap() {
+    try {
+      const row = await this.prismaService.settings.findUnique({
+        where: { key: TURN_SECRET_KEY },
+      });
+      if (row?.value && !isSealedTurnSecret(row.value))
+        await this.sealPlainTurnSecret(row.value);
+    } catch {
+      this.log({ problem: 'boot_check_failed' });
+    }
+  }
+
+  /**
+   * Seals a plain stored turn_secret in place (compare-and-swap on the old value, so a value changed meanwhile is
+   * left alone). No keyring: left as it is, with a warning (the legacy mode, as for message keys).
+   */
+  private async sealPlainTurnSecret(plain: string): Promise<void> {
+    const kr = messageKeyring();
+    if (!kr) {
+      this.log({ problem: 'not_sealed_no_keyring' });
+      return;
+    }
+    const sealed = sealTurnSecret(plain, kr);
+    if (sealed.length > SETTING_VALUE_MAX) {
+      this.log({ problem: 'too_long_to_seal' });
+      return;
+    }
+    const done = await this.prismaService.settings.updateMany({
+      where: { key: TURN_SECRET_KEY, value: plain },
+      data: { value: sealed },
+    });
+    this.log({ action: done.count === 1 ? 'sealed' : 'changed_meanwhile' });
+  }
+
+  /** The TURN secret from its stored value: sealed = opened with the keyring (refused when it does not open). */
+  private async turnSecret(stored: string): Promise<string> {
+    if (isSealedTurnSecret(stored)) {
+      try {
+        return openTurnSecret(stored, messageKeyring());
+      } catch {
+        this.log({ problem: 'unreadable' });
+        throw notConfigured(
+          'CALLS_NOT_CONFIGURED',
+          'The TURN secret cannot be read on this deployment!||មិនអាចអានសម្ងាត់ TURN នៅលើការដាក់ពង្រាយនេះបានទេ!',
+        );
+      }
+    }
+    // an old plain row (written before sealing, or by an operator by hand): used once more and sealed now
+    try {
+      await this.sealPlainTurnSecret(stored);
+    } catch {
+      this.log({ problem: 'seal_failed' });
+    }
+    return stored;
+  }
 
   async getSecret() {
     const option = await this.prismaService.settings.findUnique({
@@ -120,7 +192,7 @@ export class SettingService {
     const ttlSeconds = Number(settingsMap['turn_credential_ttl_seconds']);
 
     return {
-      secret: settingsMap['turn_secret'],
+      secret: await this.turnSecret(settingsMap['turn_secret']),
       urls: settingsMap['turn_urls']
         .split(',')
         .map((url) => url.trim())
