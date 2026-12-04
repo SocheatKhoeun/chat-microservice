@@ -14,6 +14,7 @@ import { TopicsModule } from './modules/topics/topics.module';
 import { HealthModule } from './modules/health/health.module';
 import { PersonalModule } from './modules/personal/personal.module';
 import { GifsModule } from './modules/gifs/gifs.module';
+import { DisappearingModule } from './modules/disappearing/disappearing.module';
 import { RequestLogMiddleware } from './common/middleware/request-log.middleware';
 
 @Module({
@@ -33,6 +34,8 @@ import { RequestLogMiddleware } from './common/middleware/request-log.middleware
     TopicsModule,
     HealthModule,
     GifsModule,
+    // T4: disappearing messages (CHAT_DISAPPEARING=on; the expiry job always runs)
+    DisappearingModule,
   ],
   controllers: [AppController],
   providers: [AppService],
