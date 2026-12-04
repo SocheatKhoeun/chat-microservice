@@ -441,6 +441,12 @@ export class MessagesService {
       });
     }
 
+    // P3g A8: reading the chat (any topic of it) ends "mark as unread"
+    await this.conversationsService.clearMarkedUnread(
+      currentUserId,
+      conversation,
+    );
+
     // Pb1: reading the conversation (or that topic) also reads the mentions of me in it
     await this.prismaService.message_mentions.updateMany({
       where: {

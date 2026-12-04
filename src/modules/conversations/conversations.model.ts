@@ -227,6 +227,12 @@ export class ConversationListItemDto implements Pick<
 
   @ApiProperty({
     description:
+      'P3g A8: you marked this chat unread by hand (show the unread dot even when unread_count is 0). Reading the chat clears it.',
+  })
+  is_marked_unread: boolean;
+
+  @ApiProperty({
+    description:
       'sec-oms-11b: a chat request is pending in this direct conversation (either side). Not an accepted contact yet: leave it out of group member pickers.',
   })
   pending: boolean;
@@ -255,6 +261,7 @@ export class ConversationListItemDto implements Pick<
       unread_count: number;
       unread_mention_count?: number;
       is_mentions_muted?: boolean;
+      is_marked_unread?: boolean;
       request_by?: string | null;
       current_user_id?: string;
     },
@@ -278,6 +285,7 @@ export class ConversationListItemDto implements Pick<
     this.unread_count = input.unread_count;
     this.unread_mention_count = input.unread_mention_count ?? 0;
     this.is_mentions_muted = input.is_mentions_muted ?? false;
+    this.is_marked_unread = input.is_marked_unread ?? false;
     this.pending = !!input.request_by;
     this.requested_by_me =
       !!input.request_by && input.request_by === input.current_user_id;
@@ -341,6 +349,14 @@ export class UpdateConversationSettingsDto {
   @IsOptional()
   @IsBoolean()
   is_mentions_muted?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'P3g A8: true = "mark as unread" (the chat counts as unread for you until you read it); false = clear the mark.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  is_marked_unread?: boolean;
 }
 
 export class ConversationSettingsDto {
@@ -366,6 +382,9 @@ export class ConversationSettingsDto {
   @ApiProperty({ description: 'Pb1: "mute mentions too".' })
   is_mentions_muted: boolean;
 
+  @ApiProperty({ description: 'P3g A8: marked unread by hand.' })
+  is_marked_unread: boolean;
+
   constructor(input: {
     conversation_hash: string;
     is_muted: boolean;
@@ -373,6 +392,7 @@ export class ConversationSettingsDto {
     is_pinned: boolean;
     pinned_at: Date | null;
     is_mentions_muted?: boolean;
+    is_marked_unread?: boolean;
   }) {
     this.conversation_hash = input.conversation_hash;
     this.is_muted = input.is_muted;
@@ -380,6 +400,7 @@ export class ConversationSettingsDto {
     this.is_pinned = input.is_pinned;
     this.pinned_at = input.pinned_at;
     this.is_mentions_muted = input.is_mentions_muted ?? false;
+    this.is_marked_unread = input.is_marked_unread ?? false;
   }
 }
 
