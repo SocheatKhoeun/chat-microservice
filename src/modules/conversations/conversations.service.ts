@@ -88,31 +88,23 @@ export class ConversationsService {
     // sec-oms-11b: a pending requester cannot "re-start" the conversation to slip a message in
     this.assertNotPendingRequester(directConversation, currentUserId);
 
-    // chat-direct-conv-tx-timeout: one batch transaction (members + the start message), no interactive
-    // transaction held open across round trips, so a busy database cannot run it past Prisma's 5 s timer
-    // (P2028 under the full smoke). The conversation row comes from the idempotent upsert above.
+    // chat-direct-conv-tx-timeout: the conversation and its two members exist now (made together once, see
+    // findOrCreateDirectConversation), so a start writes one row: its message. No interactive transaction
+    // is held open across round trips (P2028 under the full smoke) and no INSERT IGNORE of the same member
+    // rows meets another start's (MySQL 1213 deadlock with 20 starts at once).
     const conversation = directConversation;
-    const [, message] = await withTxRetry(() =>
-      this.prismaService.$transaction([
-        this.prismaService.conversation_members.createMany({
-          data: [
-            { conversation_id: conversation.id, user_id: currentUserId },
-            { conversation_id: conversation.id, user_id: targetUserId },
-          ],
-          skipDuplicates: true,
-        }),
-        // Every "start" always sends a message, so the other user has something to be
-        // notified about — whether the conversation is brand new or already existed.
-        this.prismaService.messages.create({
-          data: {
-            hash: generateHash(),
-            conversation_id: conversation.id,
-            sender_id: currentUserId,
-            type: message_type.text,
-            ...encryptMessageContent(dto.message),
-          },
-        }),
-      ]),
+    // Every "start" always sends a message, so the other user has something to be
+    // notified about — whether the conversation is brand new or already existed.
+    const message = await withTxRetry(() =>
+      this.prismaService.messages.create({
+        data: {
+          hash: generateHash(),
+          conversation_id: conversation.id,
+          sender_id: currentUserId,
+          type: message_type.text,
+          ...encryptMessageContent(dto.message),
+        },
+      }),
     );
 
     const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
@@ -635,15 +627,9 @@ export class ConversationsService {
     );
     if (!hold) this.assertNotPendingRequester(directConversation, sender.id);
 
-    // chat-direct-conv-tx-timeout: one batch transaction, as in startDirectConversation
+    // chat-direct-conv-tx-timeout: members exist (findOrCreateDirectConversation); the hold and the opener
+    // are written together in one batch transaction, never an interactive one
     const { conversation, message } = await withTxRetry(async () => {
-      const members = this.prismaService.conversation_members.createMany({
-        data: [
-          { conversation_id: directConversation.id, user_id: sender.id },
-          { conversation_id: directConversation.id, user_id: receiver.id },
-        ],
-        skipDuplicates: true,
-      });
       const opener = this.prismaService.messages.create({
         data: {
           hash: generateHash(),
@@ -653,15 +639,9 @@ export class ConversationsService {
           ...encryptMessageContent(dto.message),
         },
       });
-      if (!hold) {
-        const [, message] = await this.prismaService.$transaction([
-          members,
-          opener,
-        ]);
-        return { conversation: directConversation, message };
-      }
-      const [, conversation, message] = await this.prismaService.$transaction([
-        members,
+      if (!hold)
+        return { conversation: directConversation, message: await opener };
+      const [conversation, message] = await this.prismaService.$transaction([
         this.prismaService.conversations.update({
           where: { id: directConversation.id },
           data: { request_by: sender.id },
@@ -1173,14 +1153,22 @@ export class ConversationsService {
     return user;
   }
 
+  /**
+   * The direct conversation of two users, made once with both members in one write (unique direct_key).
+   * chat-direct-conv-tx-timeout: a start that finds it writes no member rows, so concurrent starts do not
+   * deadlock on the same INSERT IGNORE; a loser of the create race (P2002) reads the winner's row. A
+   * conversation missing a member (rows from before this change) gets it added once, skipping duplicates.
+   */
   private async findOrCreateDirectConversation(
     userIdA: string,
     userIdB: string,
   ): Promise<conversations> {
     const key = directConversationKey(userIdA, userIdB);
+    const withMembers = { members: { select: { user_id: true } } } as const;
 
+    let conversation: conversations & { members: { user_id: string }[] };
     try {
-      return await this.prismaService.conversations.upsert({
+      conversation = await this.prismaService.conversations.upsert({
         where: { direct_key: key },
         update: {},
         create: {
@@ -1188,14 +1176,34 @@ export class ConversationsService {
           type: conversation_type.direct,
           created_by: userIdA,
           direct_key: key,
+          members: {
+            create: [{ user_id: userIdA }, { user_id: userIdB }],
+          },
         },
+        include: withMembers,
       });
     } catch (error) {
       if (!isUniqueConstraintViolation(error)) throw error;
-      return this.prismaService.conversations.findUniqueOrThrow({
+      conversation = await this.prismaService.conversations.findUniqueOrThrow({
         where: { direct_key: key },
+        include: withMembers,
       });
     }
+
+    const { members, ...row } = conversation;
+    const have = new Set(members.map((m) => m.user_id));
+    const missing = [userIdA, userIdB].filter((id) => !have.has(id));
+    if (missing.length)
+      await withTxRetry(() =>
+        this.prismaService.conversation_members.createMany({
+          data: missing.map((user_id) => ({
+            conversation_id: row.id,
+            user_id,
+          })),
+          skipDuplicates: true,
+        }),
+      );
+    return row;
   }
 
   private async assertUsersExist(userIds: string[]): Promise<void> {
