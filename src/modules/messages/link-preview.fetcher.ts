@@ -340,13 +340,19 @@ function decodeEntities(s: string): string {
   );
 }
 
+// control characters, zero-width and bidi overrides (a title must not reorder or hide the text around it)
+const INVISIBLE = new RegExp(
+  // eslint-disable-next-line no-control-regex
+  '[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069]',
+  'g',
+);
+
 /** Plain text only: entities decoded, any tag and control character dropped, spaces collapsed, length capped. */
 export function cleanText(raw: string | undefined, max: number): string | null {
   if (!raw) return null;
   const text = decodeEntities(raw.replace(/<[^>]*>/g, ' '))
     .replace(/<[^>]*>/g, ' ')
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .replace(INVISIBLE, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!text) return null;

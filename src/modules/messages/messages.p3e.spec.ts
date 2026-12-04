@@ -497,18 +497,28 @@ describe('service: flag, cache, storage, events', () => {
   it('after an edit that drops the link: the old preview goes and the members are told (null)', async () => {
     const t = make();
     await t.svc.attach({ id: 1, hash: 'm1', content: 'https://a.kh' }, room);
-    const cleared = await t.svc.clear(1);
-    await t.svc.refresh(
-      { id: 1, hash: 'm1', content: 'plain now' },
-      room,
-      cleared,
-    );
+    await t.svc.refresh({ id: 1, hash: 'm1', content: 'plain now' }, room);
     expect(t.rows).toHaveLength(0);
     expect(t.events.broadcastToConversation.mock.calls.at(-1)![3]).toEqual({
       conversation_hash: 'c',
       message_hash: 'm1',
       link_preview: null,
     });
+  });
+  it('after an edit to another link: replaced in place (upsert), never a null in between', async () => {
+    const t = make();
+    await t.svc.attach({ id: 1, hash: 'm1', content: 'https://a.kh' }, room);
+    await t.svc.refresh(
+      { id: 1, hash: 'm1', content: 'now https://b.kh' },
+      room,
+    );
+    expect(t.prisma.message_link_previews.deleteMany).not.toHaveBeenCalled();
+    expect(t.prisma.message_link_previews.upsert).toHaveBeenCalledTimes(2);
+    expect(
+      t.events.broadcastToConversation.mock.calls.map(
+        (c: any[]) => c[3].link_preview?.url,
+      ),
+    ).toEqual(['https://a.kh/', 'https://b.kh/']);
   });
 });
 

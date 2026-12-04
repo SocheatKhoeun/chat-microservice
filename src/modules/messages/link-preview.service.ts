@@ -139,20 +139,20 @@ export class LinkPreviewService {
     }
   }
 
-  /** Before an edit is saved: the old preview goes (the new text gets its own after). True when one was removed. */
-  async clear(messageId: number): Promise<boolean> {
-    if (!this.enabled) return false;
-    const gone = await this.prismaService.message_link_previews.deleteMany({
-      where: { message_id: messageId },
-    });
-    return gone.count > 0;
-  }
-
-  /** After an edit: announce the removal if the new text has no preview, else attach the new one. */
-  async refresh(message: Posted, room: Room, cleared: boolean): Promise<void> {
+  /** After an edit: the new text's preview replaces the old one; with none, the old one goes and members are told. */
+  async refresh(message: Posted, room: Room): Promise<void> {
     if (!this.enabled) return;
-    const attached = await this.attach(message, room);
-    if (!attached && cleared) this.announce(room, message.hash, null);
+    if (await this.attach(message, room)) return;
+    try {
+      const gone = await this.prismaService.message_link_previews.deleteMany({
+        where: { message_id: message.id },
+      });
+      if (gone.count) this.announce(room, message.hash, null);
+    } catch (e) {
+      this.logger.warn(
+        `link preview not removed: ${e instanceof Error ? e.name : 'error'}`,
+      );
+    }
   }
 
   private announce(

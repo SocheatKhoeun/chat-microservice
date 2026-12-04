@@ -216,7 +216,7 @@ export class MessagesService {
     );
     // P3e: the link preview comes after, as message:link_preview (the send never waits on another site)
     void this.linkPreviews?.attach(
-      { ...response, hash: response.hash },
+      response,
       conversation,
       dto.link_preview !== false,
     );
@@ -967,8 +967,6 @@ export class MessagesService {
     const added = next.filter((m) => !beforeKeys.has(key(m)));
     const beforeUsers = new Set(before.map((m) => m.user_id));
 
-    // P3e: the old text's preview goes; the new text gets its own after the edit
-    const cleared = (await this.linkPreviews?.clear(message.id)) ?? false;
     const [, , updated] = await this.prismaService.$transaction([
       this.prismaService.message_mentions.deleteMany({
         where: { id: { in: dropIds.length ? dropIds : [-1] } },
@@ -1011,7 +1009,8 @@ export class MessagesService {
       currentUserId,
       mentionedUsers(added).filter((u) => !beforeUsers.has(u)),
     );
-    void this.linkPreviews?.refresh(response, conversation, cleared);
+    // P3e: the new text's preview replaces the old one (or the old one goes)
+    void this.linkPreviews?.refresh(response, conversation);
 
     return response;
   }
