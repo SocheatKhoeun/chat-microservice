@@ -89,9 +89,7 @@ export function ipAllowed(address: string): boolean {
   const family = isIP(address);
   if (family === 4) return !blocked.check(address, 'ipv4');
   if (family === 6)
-    return (
-      globalV6.check(address, 'ipv6') && !blocked.check(address, 'ipv6')
-    );
+    return globalV6.check(address, 'ipv6') && !blocked.check(address, 'ipv6');
   return false;
 }
 
@@ -325,17 +323,21 @@ const NAMED: Record<string, string> = {
 };
 
 function decodeEntities(s: string): string {
-  return s.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8}|#39);/gi, (all, e: string) => {
-    const k = e.toLowerCase();
-    if (NAMED[k] !== undefined) return NAMED[k];
-    if (k.startsWith('#')) {
-      const n = k[1] === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
-      if (n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff))
-        return String.fromCodePoint(n);
-      return '';
-    }
-    return all;
-  });
+  return s.replace(
+    /&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8}|#39);/gi,
+    (all, e: string) => {
+      const k = e.toLowerCase();
+      if (NAMED[k] !== undefined) return NAMED[k];
+      if (k.startsWith('#')) {
+        const n =
+          k[1] === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
+        if (n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff))
+          return String.fromCodePoint(n);
+        return '';
+      }
+      return all;
+    },
+  );
 }
 
 /** Plain text only: entities decoded, any tag and control character dropped, spaces collapsed, length capped. */
@@ -344,7 +346,7 @@ export function cleanText(raw: string | undefined, max: number): string | null {
   const text = decodeEntities(raw.replace(/<[^>]*>/g, ' '))
     .replace(/<[^>]*>/g, ' ')
     // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!text) return null;
@@ -361,13 +363,17 @@ export function parsePreview(html: string, url: URL): LinkPreview | null {
     .replace(/<noscript\b[\s\S]*?(<\/noscript\s*>|$)/gi, ' ')
     .replace(/<!--[\s\S]*?(-->|$)/g, ' ');
   const meta = new Map<string, string>();
-  for (const tag of head.match(/<meta\b[^>]*>/gi) ?? []) {
+  for (const tag of head.match(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi) ?? []) {
     const attrs = new Map<string, string>();
     for (const m of tag.matchAll(
       /([a-zA-Z_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g,
     ))
       attrs.set(m[1].toLowerCase(), m[2] ?? m[3] ?? m[4] ?? '');
-    const key = (attrs.get('property') ?? attrs.get('name') ?? '').toLowerCase();
+    const key = (
+      attrs.get('property') ??
+      attrs.get('name') ??
+      ''
+    ).toLowerCase();
     const content = attrs.get('content');
     if (key && content !== undefined && !meta.has(key)) meta.set(key, content);
   }

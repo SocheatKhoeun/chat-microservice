@@ -97,8 +97,10 @@ export class LinkPreviewService {
       })
       .then((preview) => {
         this.cache.set(key, { at: this.now(), preview });
-        while (this.cache.size > PREVIEW_CACHE_MAX)
-          this.cache.delete(this.cache.keys().next().value!);
+        for (const old of this.cache.keys()) {
+          if (this.cache.size <= PREVIEW_CACHE_MAX) break;
+          this.cache.delete(old);
+        }
         return preview;
       })
       .finally(() => {
@@ -153,13 +155,21 @@ export class LinkPreviewService {
     if (!attached && cleared) this.announce(room, message.hash, null);
   }
 
-  private announce(room: Room, hash: string | null, preview: LinkPreview | null) {
+  private announce(
+    room: Room,
+    hash: string | null,
+    preview: LinkPreview | null,
+  ) {
     this.chatEventsService.safeBroadcast(() =>
       this.chatEventsService.broadcastToConversation(
         room.hash,
         room.members.filter((m) => !m.left_at).map((m) => m.user_id),
         'message:link_preview',
-        { conversation_hash: room.hash, message_hash: hash, link_preview: preview },
+        {
+          conversation_hash: room.hash,
+          message_hash: hash,
+          link_preview: preview,
+        },
       ),
     );
   }
