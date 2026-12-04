@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { MessagesController } from '../messages/messages.controller';
 import { MessagesService } from '../messages/messages.service';
 import { ScheduledMessagesService } from '../messages/scheduled-messages.service';
+import { PollsService } from '../messages/polls.service';
 import { PersonalController } from './personal.controller';
 import { PersonalService } from './personal.service';
 
@@ -53,6 +54,10 @@ describe('P2 routes win over the message routes', () => {
         { provide: PersonalService, useValue: personal },
         { provide: MessagesService, useValue: messages },
         { provide: ScheduledMessagesService, useValue: {} },
+        {
+          provide: PollsService,
+          useValue: { withViews: (_u: string, l: unknown) => l },
+        },
       ],
     }).compile();
     app = mod.createNestApplication();

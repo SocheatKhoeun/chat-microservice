@@ -70,6 +70,7 @@ model users {
   message_reactions      message_reactions[]
   message_hides          message_hides[]
   scheduled_messages     scheduled_messages[]
+  poll_votes             poll_votes[]
   message_reads          message_reads[]
   message_deliveries     message_deliveries[]
   calls                  calls[]
@@ -169,6 +170,9 @@ model messages {
 
   /// P3c B22: sent silently (no sound on the members' devices, no mobile push)
   is_silent Boolean @default(false)
+
+  /// P3d B23: set when this message is a poll or quiz (its content is the readable fallback)
+  poll message_polls?
 
   // Topic in a group; null = General (no topic)
   topic_id Int?
@@ -532,4 +536,39 @@ model scheduled_messages {
   @@index([status, send_at])
   @@index([sender_id, conversation_id])
   @@index([conversation_id])
+}
+
+/// P3d B23 (messages-telegram): a poll or quiz on a message. Question, options, quiz answer and explanation wait
+/// encrypted in payload (the messages envelope); counts come from poll_votes.
+model message_polls {
+  id              Int       @id @default(autoincrement())
+  message_id      Int       @unique
+  payload         String    @db.Text
+  payload_key     String?   @db.VarChar(255)
+  option_count    Int
+  is_anonymous    Boolean   @default(true)
+  allows_multiple Boolean   @default(false)
+  is_quiz         Boolean   @default(false)
+  closes_at       DateTime?
+  closed_at       DateTime?
+  closed_by       String?   @db.VarChar(255)
+  created_at      DateTime  @default(now())
+
+  message messages     @relation(fields: [message_id], references: [id], onDelete: Cascade)
+  votes   poll_votes[]
+}
+
+/// P3d B23: one row per user per poll (PM: one vote, by a unique key); several choices are a bitmask of indexes.
+model poll_votes {
+  id         Int      @id @default(autoincrement())
+  poll_id    Int
+  user_id    String   @db.VarChar(255)
+  options    Int
+  created_at DateTime @default(now())
+
+  poll message_polls @relation(fields: [poll_id], references: [id], onDelete: Cascade)
+  user users         @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([poll_id, user_id])
+  @@index([user_id])
 }

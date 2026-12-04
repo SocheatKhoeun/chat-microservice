@@ -111,6 +111,11 @@ export const notHiddenFor = (userId: string) =>
     hides: { none: { user_id: userId } },
   }) satisfies Prisma.messagesWhereInput;
 
+/** P3d: a message's poll with its vote count (everyone sees the count). */
+export const POLL_INCLUDE = {
+  include: { _count: { select: { votes: true } } },
+} as const;
+
 /** P3c: how the scheduled-message timer sends (a user's own send passes none). */
 export type SendOptions = {
   /** the scheduled row's hash becomes the message hash, so a retried send can never post twice */
@@ -119,6 +124,8 @@ export type SendOptions = {
   resolved?: ResolvedAttachment[];
   /** sent by the timer: the rate limit was spent when the user queued it */
   scheduled?: boolean;
+  /** P3d: this message is a poll (PollsService builds it; the content is its fallback text) */
+  poll?: Omit<Prisma.message_pollsCreateWithoutMessageInput, 'votes'>;
 };
 
 @Injectable()
@@ -169,6 +176,7 @@ export class MessagesService {
           ? { quote_offset: quote.offset, quote_length: quote.length }
           : {}),
         ...(dto.silent === true ? { is_silent: true } : {}),
+        ...(opts.poll ? { poll: { create: opts.poll } } : {}),
         topic_id: topic?.id ?? null,
         attachments: attachments.length ? { create: attachments } : undefined,
         mentions: mentions.length
@@ -189,6 +197,7 @@ export class MessagesService {
         reads: true,
         deliveries: true,
         mentions: true,
+        poll: POLL_INCLUDE,
       },
     });
 
@@ -479,6 +488,7 @@ export class MessagesService {
         reads: true,
         deliveries: true,
         mentions: true,
+        poll: POLL_INCLUDE,
       },
       orderBy: { id: 'desc' },
       take: limit,
@@ -579,6 +589,7 @@ export class MessagesService {
             reads: true,
             deliveries: true,
             mentions: true,
+            poll: POLL_INCLUDE,
           },
           orderBy: { id: 'desc' },
         })
@@ -801,6 +812,7 @@ export class MessagesService {
         reads: true,
         deliveries: true,
         mentions: true,
+        poll: POLL_INCLUDE,
       },
     });
 
@@ -858,6 +870,7 @@ export class MessagesService {
         reads: true,
         deliveries: true,
         mentions: true,
+        poll: POLL_INCLUDE,
       },
       orderBy: { pinned_at: 'desc' },
       take: 100,
@@ -896,6 +909,13 @@ export class MessagesService {
       throw new BadRequestException(
         'Cannot edit a deleted message!||មិនអាចកែសម្រួលសារដែលបានលុបទេ!',
       );
+    // P3d: a poll's text is its fallback; changing it would no longer match the poll
+    if (message.poll)
+      throw new BadRequestException({
+        statusCode: 400,
+        code: 'POLL_NOT_EDITABLE',
+        message: 'A poll cannot be edited!||មិនអាចកែសម្រួលការស្ទង់មតិបានទេ!',
+      });
 
     // Pb1: the new text's mentions (checked like a send); an app that sends none keeps the ones still on an "@"
     const stored = await this.prismaService.message_mentions.findMany({
@@ -960,6 +980,7 @@ export class MessagesService {
           reads: true,
           deliveries: true,
           mentions: true,
+          poll: POLL_INCLUDE,
         },
       }),
     ]);
@@ -1090,6 +1111,7 @@ export class MessagesService {
         reads: true,
         deliveries: true,
         mentions: true,
+        poll: POLL_INCLUDE,
       },
     });
 
@@ -1110,6 +1132,7 @@ export class MessagesService {
         reads: true,
         deliveries: true,
         mentions: true,
+        poll: POLL_INCLUDE,
       },
     });
 

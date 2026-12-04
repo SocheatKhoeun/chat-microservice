@@ -41,6 +41,8 @@ import {
 } from './messages.model';
 import { MessagesService } from './messages.service';
 import { ScheduledMessagesService } from './scheduled-messages.service';
+import { PollsService } from './polls.service';
+import { CreatePollDto, PollDto, PollVoteDto } from './polls.model';
 
 @ApiTags('Mobile - Messages')
 @ApiBearerAuth()
@@ -50,7 +52,71 @@ export class MessagesController {
   constructor(
     private readonly messagesService: MessagesService,
     private readonly scheduledMessages: ScheduledMessagesService,
+    private readonly polls: PollsService,
   ) {}
+
+  // P3d B23: polls and quizzes (the message itself is ordinary text with a poll field)
+  @Post(':conversation_hash/polls')
+  @ApiOperation({ summary: 'Post a poll or a quiz.' })
+  @ApiCreatedResponse({ type: MessageResponseDto })
+  createPoll(
+    @Req() req: { user: { id: string } },
+    @Param('conversation_hash') conversationHash: string,
+    @Body() dto: CreatePollDto,
+  ) {
+    return this.polls.create(req.user.id, conversationHash, dto);
+  }
+
+  @Get(':conversation_hash/:message_hash/poll')
+  @ApiOperation({
+    summary: 'A poll as you may see it (counts after you vote).',
+  })
+  @ApiOkResponse({ type: PollDto })
+  getPoll(
+    @Req() req: { user: { id: string } },
+    @Param('conversation_hash') conversationHash: string,
+    @Param('message_hash') messageHash: string,
+  ) {
+    return this.polls.get(req.user.id, conversationHash, messageHash);
+  }
+
+  @Post(':conversation_hash/:message_hash/poll/vote')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Vote (once; several options only when the poll allows it).',
+  })
+  @ApiOkResponse({ type: PollDto })
+  votePoll(
+    @Req() req: { user: { id: string } },
+    @Param('conversation_hash') conversationHash: string,
+    @Param('message_hash') messageHash: string,
+    @Body() dto: PollVoteDto,
+  ) {
+    return this.polls.vote(req.user.id, conversationHash, messageHash, dto);
+  }
+
+  @Delete(':conversation_hash/:message_hash/poll/vote')
+  @ApiOperation({ summary: 'Take your vote back (open polls; never a quiz).' })
+  @ApiOkResponse({ type: PollDto })
+  retractPollVote(
+    @Req() req: { user: { id: string } },
+    @Param('conversation_hash') conversationHash: string,
+    @Param('message_hash') messageHash: string,
+  ) {
+    return this.polls.retract(req.user.id, conversationHash, messageHash);
+  }
+
+  @Post(':conversation_hash/:message_hash/poll/close')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Close a poll (its maker or a group admin).' })
+  @ApiOkResponse({ type: PollDto })
+  closePoll(
+    @Req() req: { user: { id: string } },
+    @Param('conversation_hash') conversationHash: string,
+    @Param('message_hash') messageHash: string,
+  ) {
+    return this.polls.close(req.user.id, conversationHash, messageHash);
+  }
 
   // P3c B21: scheduled send. Declared before the :message_hash routes; only the sender sees their queue.
   @Get(':conversation_hash/scheduled')
@@ -185,15 +251,16 @@ export class MessagesController {
   @ApiOperation({ summary: 'List messages in a conversation (newest first).' })
   @ApiOkResponse({ type: MessageListResponseDto })
   @ApiNotFoundResponse({ description: 'The conversation does not exist.' })
-  listMessages(
-    @Req() req: any,
+  async listMessages(
+    @Req() req: { user: { id: string } },
     @Param('conversation_hash') conversationHash: string,
     @Query() query: ListMessagesQueryDto,
   ) {
-    return this.messagesService.listMessages(
-      req.user.id,
-      conversationHash,
-      query,
+    const userId = req.user.id;
+    // P3d: each poll in the page as this viewer may see it
+    return this.polls.withViews(
+      userId,
+      await this.messagesService.listMessages(userId, conversationHash, query),
     );
   }
 
