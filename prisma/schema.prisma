@@ -115,6 +115,8 @@ model conversations {
   scheduled    scheduled_messages[]
 
   drafts conversation_drafts[]
+  /// P3h E3: who cleared or deleted this chat, when, and up to which message (audit; never content)
+  clears conversation_clears[]
 
   @@map("conversations")
 }
@@ -136,6 +138,8 @@ model conversation_members {
   pinned_at         DateTime?
   /// P3g A8: "mark as unread" by hand (null = not marked); reading the chat clears it
   marked_unread_at  DateTime?
+  /// P3h E3: "delete chat" for this member: left out of their chat list until a newer message arrives
+  hidden_at         DateTime?
 
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
@@ -588,4 +592,24 @@ model message_link_previews {
   created_at  DateTime @default(now())
 
   message messages @relation(fields: [message_id], references: [id], onDelete: Cascade)
+}
+
+/// P3h E3: audit of "clear history" / "delete chat". Rows are never removed by the app; messages stay in the DB
+/// (encrypted) and are hidden per user through message_hides.
+model conversation_clears {
+  id               Int      @id @default(autoincrement())
+  conversation_id  Int
+  actor_id         String   @db.VarChar(255)
+  /// clear | delete
+  action           String   @db.VarChar(16)
+  /// me | both
+  scope            String   @db.VarChar(8)
+  up_to_message_id Int
+  hidden_count     Int
+  created_at       DateTime @default(now())
+
+  conversation conversations @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+
+  @@index([conversation_id, id])
+  @@map("conversation_clears")
 }

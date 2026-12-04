@@ -69,6 +69,26 @@ export const unreadMembership = (userId: string) =>
     ],
   }) satisfies Prisma.conversation_membersWhereInput;
 
+/**
+ * P3h E3: a chat the user deleted (hidden_at) stays out of their lists until it holds a message not hidden for them,
+ * i.e. one newer than the delete (the delete hid every older one), so a send needs no extra write.
+ */
+export const shownInList = (userId: string) =>
+  ({
+    AND: [
+      {
+        OR: [
+          { hidden_at: null },
+          {
+            conversation: {
+              messages: { some: { hides: { none: { user_id: userId } } } },
+            },
+          },
+        ],
+      },
+    ],
+  }) satisfies Prisma.conversation_membersWhereInput;
+
 @Injectable()
 export class ConversationsService {
   constructor(
@@ -338,7 +358,13 @@ export class ConversationsService {
     take?: number,
   ): Promise<ConversationListItemDto[]> {
     const memberships = await this.prismaService.conversation_members.findMany({
-      where: { ...where, user_id: currentUserId, left_at: null },
+      // P3h E3: a chat the user deleted stays out of their lists until a newer message arrives
+      where: {
+        ...where,
+        user_id: currentUserId,
+        left_at: null,
+        ...shownInList(currentUserId),
+      },
       orderBy,
       take,
       include: {
