@@ -246,9 +246,9 @@ describe('C4 open: the preview opens exactly when its file does', () => {
       conversation: { avatar_url: r.file_url },
     });
     memberFindFirst.mockResolvedValue({ id: 7 });
-    expect(
-      await body(svc.open(ticket('u-b'), r.file_url, undefined)),
-    ).toEqual(PNG);
+    expect(await body(svc.open(ticket('u-b'), r.file_url, undefined))).toEqual(
+      PNG,
+    );
     // a preview path is checked as its base file
     memberFindFirst.mockClear();
     await status(
