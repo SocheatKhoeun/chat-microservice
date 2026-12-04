@@ -92,6 +92,12 @@ const findFirst = jest.fn<
   Promise<unknown>,
   [{ where: { file_url: string } }]
 >();
+// chat-avatar-members-mayopen: mayOpen also asks whether the viewer is an active member of a conversation whose
+// avatar_url is this file
+const memberFindFirst = jest.fn<
+  Promise<unknown>,
+  [{ where: Record<string, unknown> }]
+>();
 const settings = {
   getS3Settings: jest.fn().mockResolvedValue(S3),
   getSecret: jest.fn().mockResolvedValue(SECRET),
@@ -103,6 +109,7 @@ const render = jest.fn();
 const make = (encrypt = true) => {
   const svc = new AttachmentsService(settings, {
     message_attachments: { findFirst },
+    conversation_members: { findFirst: memberFindFirst },
   } as unknown as PrismaService);
   svc.scanner = { scan: () => Promise.resolve({ verdict: 'clean' }) };
   svc.unscannedAllowed = false;
@@ -129,6 +136,7 @@ beforeEach(() => {
   store.clear();
   failPut = () => false;
   findFirst.mockReset().mockResolvedValue(null);
+  memberFindFirst.mockReset().mockResolvedValue(null);
   render
     .mockReset()
     .mockResolvedValue({ width: 453, height: 640, pages: 3, image: WEBP });
@@ -224,6 +232,31 @@ describe('C4 open: the preview opens exactly when its file does', () => {
     expect(
       await body(svc.open(ticket('u-b'), r.thumb_url!, undefined)),
     ).toEqual(WEBP);
+  });
+
+  it('a group photo: an active member opens it; asked with the file path (never the preview path), else 404', async () => {
+    const svc = make();
+    const r = await svc.upload(PNG, 'g.png', 'image/png', 'u-a');
+    expect(await status(svc.open(ticket('u-b'), r.file_url, undefined))).toBe(
+      404,
+    );
+    expect(memberFindFirst.mock.calls.at(-1)![0].where).toEqual({
+      user_id: 'u-b',
+      left_at: null,
+      conversation: { avatar_url: r.file_url },
+    });
+    memberFindFirst.mockResolvedValue({ id: 7 });
+    expect(
+      await body(svc.open(ticket('u-b'), r.file_url, undefined)),
+    ).toEqual(PNG);
+    // a preview path is checked as its base file
+    memberFindFirst.mockClear();
+    await status(
+      svc.open(ticket('u-c'), `${r.file_url}.thumb.webp`, undefined),
+    ).catch(() => undefined);
+    expect(memberFindFirst.mock.calls[0]?.[0].where).toMatchObject({
+      conversation: { avatar_url: r.file_url },
+    });
   });
 });
 
