@@ -50,6 +50,7 @@ import {
   UnreadMentionListDto,
   quoteIn,
 } from './messages.model';
+import { LINK_RE, MEDIA_KIND_WHERE, attachmentFileName } from './media-kinds';
 import {
   decryptMessageContent,
   encryptMessageContent,
@@ -567,25 +568,48 @@ export class MessagesService {
   ): Promise<MessageListResponseDto> {
     const limit = Math.min(query.limit ?? 20, SEARCH_LIMIT_MAX);
     const term = query.q.trim().toLowerCase();
+    // P3i A13: a type filter narrows the scan in SQL (attachments of that kind) or, for links, in the match below
+    const kind = query.type;
+    const fileKind = kind && kind !== 'links' ? MEDIA_KIND_WHERE[kind] : null;
 
     const candidates = await this.prismaService.messages.findMany({
       where: {
         // skip messages in a deleted topic
-        AND: [scope, { OR: [{ topic_id: null }, { topic: { status: 1 } }] }],
+        AND: [
+          scope,
+          { OR: [{ topic_id: null }, { topic: { status: 1 } }] },
+          ...(fileKind ? [{ attachments: { some: fileKind } }] : []),
+        ],
         deleted_at: null,
-        message_conent: { not: null },
+        // a photo or file without a caption can still match by its file name
+        ...(fileKind ? {} : { message_conent: { not: null } }),
         ...notHiddenFor(currentUserId),
         ...(query.cursor ? { id: { lt: query.cursor } } : {}),
       },
-      select: { id: true, message_conent: true, message_key: true },
+      select: {
+        id: true,
+        message_conent: true,
+        message_key: true,
+        attachments: fileKind
+          ? { where: fileKind, select: { file_url: true } }
+          : false,
+        link_preview: kind === 'links' ? { select: { id: true } } : false,
+      },
       orderBy: { id: 'desc' },
       take: SEARCH_SCAN_MAX,
     });
 
     const matchedIds: number[] = [];
     for (const message of candidates) {
-      if (decryptMessageContent(message)?.toLowerCase().includes(term))
-        matchedIds.push(message.id);
+      const text = decryptMessageContent(message) ?? '';
+      let hit =
+        text.toLowerCase().includes(term) ||
+        (message.attachments ?? []).some((a) =>
+          attachmentFileName(a.file_url).toLowerCase().includes(term),
+        );
+      if (hit && kind === 'links')
+        hit = !!message.link_preview || LINK_RE.test(text);
+      if (hit) matchedIds.push(message.id);
       if (matchedIds.length === limit) break;
     }
 
