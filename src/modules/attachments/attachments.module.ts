@@ -7,9 +7,18 @@ import { AttachmentFilesController } from './attachment-files.controller';
 import { AttachmentsController } from './attachments.controller';
 import { AttachmentsService } from './attachments.service';
 
+import { StickerRoleService } from '../../common/services/sticker-role/sticker-role.service';
+
 @Module({
   imports: [JwtModule.register({})],
   controllers: [AttachmentsController, AttachmentFilesController],
-  providers: [PrismaService, SettingService, OauthJwtGuard, AttachmentsService],
+  // T3: StickerRoleService decides who may open an organization's sticker
+  providers: [
+    PrismaService,
+    SettingService,
+    OauthJwtGuard,
+    AttachmentsService,
+    StickerRoleService,
+  ],
 })
 export class AttachmentsModule {}

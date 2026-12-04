@@ -22,6 +22,7 @@ import {
   SavedListResponseDto,
   draftPreview,
 } from './personal.model';
+import { STICKER_INCLUDE } from '../stickers/sticker-view';
 
 /** topic_id 0 = the conversation itself (no topic): keeps the (user, conversation, topic) key unique. */
 const NO_TOPIC = 0;
@@ -33,6 +34,7 @@ const MESSAGE_INCLUDE = {
   reads: true,
   deliveries: true,
   mentions: true,
+  sticker: STICKER_INCLUDE,
 } as const;
 
 /**

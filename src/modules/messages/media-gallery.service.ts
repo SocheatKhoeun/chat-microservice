@@ -19,6 +19,7 @@ import {
   SEARCH_SCAN_MAX,
   notHiddenFor,
 } from './messages.service';
+import { STICKER_INCLUDE } from '../stickers/sticker-view';
 
 // P3i: the kind map and the link rule live in media-kinds.ts (shared with the search type filter)
 export { MEDIA_KIND_WHERE } from './media-kinds';
@@ -31,6 +32,7 @@ const MESSAGE_INCLUDE = {
   deliveries: true,
   mentions: true,
   poll: POLL_INCLUDE,
+  sticker: STICKER_INCLUDE,
   link_preview: true,
 } as const;
 

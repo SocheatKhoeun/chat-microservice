@@ -34,6 +34,10 @@ export const RATE_DEFAULTS = {
   clear: { limit: 10, windowS: 60 },
   // sec P3 #8: each reaction add/remove is broadcast to every member (a tap-happy user stays far below)
   react: { limit: 60, windowS: 60 },
+  // T3 stickers: sends (on top of the send budget), the picker list, and pack management (uploads, edits)
+  sticker: { limit: 20, windowS: 60 },
+  sticker_list: { limit: 60, windowS: 60 },
+  sticker_admin: { limit: 30, windowS: 60 },
 } as const;
 
 export type RateAction = keyof typeof RATE_DEFAULTS;
@@ -61,6 +65,12 @@ export const RATE_LIMITED_MESSAGE: Record<RateAction, string> = {
     'Too many chats cleared. Please wait a moment!||សម្អាតការជជែកច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
   react:
     'Too many reactions. Please wait a moment!||ប្រតិកម្មច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
+  sticker:
+    'Too many stickers. Please wait a moment!||ផ្ញើស្ទីគ័រច្រើនពេក។ សូមរង់ចាំបន្តិច!',
+  sticker_list:
+    'Too many sticker loads. Please wait a moment!||ផ្ទុកស្ទីគ័រច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
+  sticker_admin:
+    'Too many sticker changes. Please wait a moment!||ផ្លាស់ប្ដូរស្ទីគ័រច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
 };
 
 const positiveInt = (raw: string | undefined, fallback: number): number => {

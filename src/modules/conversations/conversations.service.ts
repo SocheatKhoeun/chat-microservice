@@ -40,6 +40,7 @@ import {
   UpdateGroupDto,
   UpdateMemberRoleDto,
 } from './conversations.model';
+import { STICKER_INCLUDE } from '../stickers/sticker-view';
 
 type ConversationWithMembers = Prisma.conversationsGetPayload<{
   include: { members: { include: { user: true } } };
@@ -383,6 +384,7 @@ export class ConversationsService {
                 replied_message: true,
                 attachments: true,
                 reactions: true,
+                sticker: STICKER_INCLUDE,
               },
             },
           },

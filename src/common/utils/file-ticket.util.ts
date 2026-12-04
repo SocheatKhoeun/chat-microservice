@@ -58,9 +58,9 @@ export function verifyFileTicket(
   return viewer;
 }
 
-/** Storage paths chat serves: the P0c signed upload paths and the older plain ones, one folder deep. */
+/** Storage paths chat serves: the P0c signed upload paths and the older plain ones, one folder deep; T3 stickers. */
 export const SERVED_PATH_RE =
-  /^\/(images|video|audio|files)\/[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
+  /^\/(images|video|audio|files|stickers)\/[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 
 /** CHAT_PUBLIC_URL: the https (or localhost http) origin clients reach chat on; null = files keep the bucket URL. */
 export function chatPublicUrl(
