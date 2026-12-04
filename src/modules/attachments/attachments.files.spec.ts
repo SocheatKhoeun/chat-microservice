@@ -75,6 +75,7 @@ const kr: MessageKeyring = {
   keys: new Map([['k1', randomBytes(32)]]),
 };
 const findFirst = jest.fn<Promise<unknown>, [{ where: unknown }]>();
+const memberFindFirst = jest.fn<Promise<unknown>, [{ where: unknown }]>();
 
 const make = (encrypt = true) => {
   const svc = new AttachmentsService(
@@ -82,7 +83,10 @@ const make = (encrypt = true) => {
       getS3Settings: jest.fn().mockResolvedValue(S3),
       getSecret: jest.fn().mockResolvedValue(SECRET),
     } as unknown as SettingService,
-    { message_attachments: { findFirst } } as unknown as PrismaService,
+    {
+      message_attachments: { findFirst },
+      conversation_members: { findFirst: memberFindFirst },
+    } as unknown as PrismaService,
   );
   svc.scanner = { scan: () => Promise.resolve({ verdict: 'clean' }) };
   svc.unscannedAllowed = false;
@@ -103,6 +107,7 @@ beforeAll(() => {
 beforeEach(() => {
   store.clear();
   findFirst.mockReset().mockResolvedValue(null);
+  memberFindFirst.mockReset().mockResolvedValue(null);
   setMessageKeyringForTest(kr);
 });
 afterAll(() => {
@@ -175,6 +180,32 @@ describe('open (download)', () => {
     findFirst.mockResolvedValue({ id: 1 });
     const f = await svc.open(ticket('user-b'), file_url, undefined);
     expect((await collect(f.body!)).equals(PNG)).toBe(true);
+  });
+  it('chat-avatar-members-mayopen: an active member opens the group photo; a leaver or outsider gets 404', async () => {
+    const svc = make();
+    const { file_url } = await svc.upload(PNG, 'g.png', 'image/png', 'user-a');
+    expect(
+      await status(svc.open(ticket('user-b'), file_url, undefined)),
+    ).toEqual([404, 'FILE_NOT_FOUND']);
+    // asked only after the message check missed, for this viewer, active, and the exact stored path
+    expect(memberFindFirst.mock.calls[0][0].where).toEqual({
+      user_id: 'user-b',
+      left_at: null,
+      conversation: { avatar_url: file_url },
+    });
+    memberFindFirst.mockResolvedValue({ id: 7 });
+    const f = await svc.open(ticket('user-b'), file_url, undefined);
+    expect((await collect(f.body!)).equals(PNG)).toBe(true);
+    // a file in a message is found first: no avatar lookup
+    memberFindFirst.mockClear();
+    findFirst.mockResolvedValue({ id: 1 });
+    await svc.open(ticket('user-c'), file_url, undefined);
+    expect(memberFindFirst).not.toHaveBeenCalled();
+    // the uploader never needs either lookup
+    findFirst.mockClear();
+    await svc.open(ticket('user-a'), file_url, undefined);
+    expect(findFirst).not.toHaveBeenCalled();
+    expect(memberFindFirst).not.toHaveBeenCalled();
   });
   it('Range: 206 with the right bytes; a bad range is 416', async () => {
     const svc = make();
