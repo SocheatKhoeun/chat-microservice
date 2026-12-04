@@ -73,7 +73,8 @@ describe('P0 ChatRateLimiter', () => {
         RATE_DEFAULTS.send.limit,
       );
     expect(rateConfig('invite', {})).toEqual({ limit: 10, windowMs: 60_000 });
-    expect(rateConfig('search', {})).toEqual({ limit: 20, windowMs: 60_000 });
+    expect(rateConfig('search', {})).toEqual({ limit: 40, windowMs: 60_000 });
+    expect(rateConfig('gallery', {})).toEqual({ limit: 40, windowMs: 60_000 });
   });
 
   it('sweep drops users whose hits all left the longest window (memory stays bounded)', () => {

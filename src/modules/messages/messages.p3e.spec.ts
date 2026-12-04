@@ -577,7 +577,10 @@ describe('service: flag, cache, storage, events', () => {
     t.now.fixed = true;
     t.now.text = 'https://a.kh';
     t.prisma.messages.findUnique
-      .mockImplementationOnce(async () => encryptMessageContent('https://a.kh'))
+      .mockImplementationOnce(async () => ({
+        deleted_at: null,
+        ...encryptMessageContent('https://a.kh'),
+      }))
       .mockImplementationOnce(async () => ({
         deleted_at: new Date(),
         ...encryptMessageContent('https://a.kh'),

@@ -189,7 +189,7 @@ describe('P0 search query validation', () => {
 });
 
 describe('P0 rate limits (429)', () => {
-  it('search: the 21st search in a minute is 429, across both search routes', async () => {
+  it('search: one past the search budget in a minute is 429, across both search routes', async () => {
     const { svc } = make(rows(3, () => 'apple'));
     for (let i = 0; i < RATE_DEFAULTS.search.limit; i++)
       await (i % 2
