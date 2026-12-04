@@ -25,6 +25,18 @@ import {
 import { GifsController } from './gifs.controller';
 import { giphy } from './gif.provider';
 import { randomBytes } from 'node:crypto';
+import { openGifKey, sealGifKey } from './gif-key-seal';
+import {
+  type MessageKeyring,
+  wrapMessageKey,
+} from '../../common/utils/message-keyring';
+
+/** a test keyring (the KEK in chat is a 0600 file, never in the DB) */
+const testKeyring = (id = 'k1test'): MessageKeyring => ({
+  activeId: id,
+  keys: new Map([[id, randomBytes(32)]]),
+});
+const KR = testKeyring();
 
 const USER = 'u-officer-42';
 /** fake keys made at run time, so no key-shaped literal is committed */
@@ -109,14 +121,20 @@ function setup(
     env?: Record<string, string>;
     settings?: Record<string, string>;
     fetch?: ReturnType<typeof makeFetch>;
+    /** null = chat runs with no keyring; default KR */
+    keyring?: MessageKeyring | null;
+    /** store settings as given (a key is sealed with KR otherwise, as putSettings stores it) */
+    raw?: boolean;
   } = {},
 ) {
-  const rows: Record<string, string> = {
-    ...(opts.settings ?? {
-      [GIF_SETTING_PROVIDER]: 'giphy',
-      [GIF_SETTING_KEY]: KEY,
-    }),
+  const given = opts.settings ?? {
+    [GIF_SETTING_PROVIDER]: 'giphy',
+    [GIF_SETTING_KEY]: KEY,
   };
+  const rows: Record<string, string> = { ...given };
+  if (!opts.raw && given[GIF_SETTING_KEY] !== undefined)
+    rows[GIF_SETTING_KEY] = sealGifKey(given[GIF_SETTING_KEY], KR);
+  const keyring = opts.keyring === undefined ? KR : opts.keyring;
   const prisma: any = {
     settings: {
       findMany: jest.fn(async ({ where }: any) =>
@@ -156,6 +174,7 @@ function setup(
     clock.now,
     (l) => logs.push(l),
     env,
+    () => keyring,
   );
   return { svc, prisma, rows, fetch, logs, clock };
 }
@@ -349,6 +368,7 @@ describe('GIF proxy: privacy (PM checks)', () => {
       provider: 'giphy',
       configured: true,
       enabled: true,
+      key_last4: KEY.slice(-4),
     });
     const NEW = fakeKey('newkey');
     const put = await http
@@ -356,7 +376,10 @@ describe('GIF proxy: privacy (PM checks)', () => {
       .send({ provider: 'giphy', api_key: NEW });
     expect(put.status).toBe(200);
     expect(JSON.stringify(put.body)).not.toContain(NEW);
-    expect(s.rows[GIF_SETTING_KEY]).toBe(NEW);
+    expect(put.body.key_last4).toBe(NEW.slice(-4));
+    expect(s.rows[GIF_SETTING_KEY]).toMatch(/^g1\.k1test\./);
+    expect(s.rows[GIF_SETTING_KEY]).not.toContain(NEW);
+    expect(openGifKey(s.rows[GIF_SETTING_KEY], KR)).toBe(NEW);
     expect(s.logs.join('\n')).not.toContain(NEW);
     expect(s.logs.join('\n')).toContain('"key":"set"');
     const cleared = await http
@@ -366,6 +389,7 @@ describe('GIF proxy: privacy (PM checks)', () => {
       provider: 'giphy',
       configured: false,
       enabled: true,
+      key_last4: null,
     });
     expect(s.rows[GIF_SETTING_KEY]).toBeUndefined();
   });
@@ -676,5 +700,98 @@ describe('GIF settings validation', () => {
         (await s.svc.putSettings(input as any).catch((x) => x)).getStatus(),
       ).toBe(400);
     expect(s.prisma.settings.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe('GIF key at rest (PM 2026-12-05: never plain text)', () => {
+  const forms = (k: string) => [
+    k,
+    k.toLowerCase(),
+    Buffer.from(k).toString('base64'),
+    Buffer.from(k).toString('base64url'),
+    Buffer.from(k).toString('hex'),
+    k.slice(0, 12),
+    k.slice(-12),
+  ];
+
+  it('PUT stores a sealed row: no plain text, base64 or hex of the key; a fresh IV each time; opens only with the KEK', async () => {
+    const s = setup({ settings: {} });
+    const k = fakeKey('rest');
+    await s.svc.putSettings({ provider: 'giphy', api_key: k });
+    const row1 = s.rows[GIF_SETTING_KEY];
+    for (const f of forms(k)) expect(row1).not.toContain(f);
+    expect(row1).toMatch(/^g1\.k1test\.[A-Za-z0-9+/]+={0,2}$/);
+    expect(row1.length).toBeLessThanOrEqual(255);
+    // every write the mock DB saw holds no plain text either
+    const written = JSON.stringify(s.prisma.settings.upsert.mock.calls);
+    for (const f of forms(k)) expect(written).not.toContain(f);
+    await s.svc.putSettings({ provider: 'giphy', api_key: k });
+    expect(s.rows[GIF_SETTING_KEY]).not.toBe(row1);
+    expect(openGifKey(row1, KR)).toBe(k);
+    expect(() => openGifKey(row1, testKeyring())).toThrow();
+    expect(() => openGifKey(row1, null)).toThrow();
+  });
+
+  it('a 128-character key still fits the VarChar(255) column', () => {
+    const k = 'a'.repeat(128);
+    expect(sealGifKey(k, KR).length).toBeLessThanOrEqual(255);
+  });
+
+  it('a plain-text row (old or hand-written) is never used: 503, no provider call, log names no key', async () => {
+    const s = setup({
+      raw: true,
+      settings: { [GIF_SETTING_PROVIDER]: 'giphy', [GIF_SETTING_KEY]: KEY },
+    });
+    const e = await s.svc.search(USER, { q: 'cat' }).catch((x) => x);
+    expect(e.getStatus()).toBe(503);
+    expect(s.fetch.calls).toHaveLength(0);
+    expect(s.logs.join('\n')).toContain('"problem":"not_sealed"');
+    expect(s.logs.join('\n')).not.toContain(KEY);
+    expect((await s.svc.settingsStatus()).configured).toBe(false);
+  });
+
+  it('a tampered row, one sealed with another KEK, or a wrapped message key is refused (503)', async () => {
+    const good = sealGifKey(KEY, KR);
+    const flip = (v: string) => {
+      const [a, b, c] = v.split('.');
+      const buf = Buffer.from(c, 'base64');
+      buf[buf.length - 1] ^= 1;
+      return `${a}.${b}.${buf.toString('base64')}`;
+    };
+    for (const row of [
+      flip(good),
+      sealGifKey(KEY, testKeyring()),
+      wrapMessageKey(randomBytes(32), KR),
+    ]) {
+      const s = setup({
+        raw: true,
+        settings: { [GIF_SETTING_PROVIDER]: 'giphy', [GIF_SETTING_KEY]: row },
+      });
+      const e = await s.svc.search(USER, { q: 'cat' }).catch((x) => x);
+      expect(e.getStatus()).toBe(503);
+      expect(s.fetch.calls).toHaveLength(0);
+    }
+  });
+
+  it('with no keyring a key is refused (503 GIF_KEYRING_REQUIRED) and nothing is written; clearing still works', async () => {
+    const s = setup({ settings: {}, keyring: null });
+    const k = fakeKey('nokr');
+    const e = await s.svc
+      .putSettings({ provider: 'giphy', api_key: k })
+      .catch((x) => x);
+    expect(e.getStatus()).toBe(503);
+    expect(e.getResponse().code).toBe('GIF_KEYRING_REQUIRED');
+    expect(JSON.stringify(e.getResponse())).not.toContain(k);
+    expect(s.prisma.settings.upsert).not.toHaveBeenCalled();
+    expect(s.rows).toEqual({});
+    const c = await s.svc.putSettings({ provider: 'giphy', clear_key: true });
+    expect(c.configured).toBe(false);
+  });
+
+  it('the status shows the last 4 characters only', async () => {
+    const s = setup();
+    const st = await s.svc.settingsStatus();
+    expect(st.key_last4).toBe(KEY.slice(-4));
+    expect(JSON.stringify(st)).not.toContain(KEY.slice(0, -4));
   });
 });

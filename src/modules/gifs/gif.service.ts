@@ -33,6 +33,11 @@ import {
   GifResultPage,
   blankHidden,
 } from './gif.provider';
+import { isSealedGifKey, openGifKey, sealGifKey } from './gif-key-seal';
+import {
+  type MessageKeyring,
+  messageKeyring,
+} from '../../common/utils/message-keyring';
 
 /**
  * messages-telegram P3, T2 (CEO Yes T7 2026-12-05): GIF search through the chat server, so the app never holds the
@@ -41,8 +46,10 @@ import {
  * - CHAT_GIF_PROXY=on turns the routes on; anything else (the default) answers 404 as if they did not exist, so
  *   app 1.3.1 and every client that does not know them are unchanged.
  * - The provider and its key are chat settings (gif_provider, gif_api_key) written only by the trusted client
- *   (v1/server/gif-settings: the OMS Settings page the CEO types the key in). The key is never returned, logged or
- *   put in an error. On with no key, or no CHAT_PUBLIC_URL to serve the media from = 503 GIF_NOT_CONFIGURED.
+ *   (v1/server/gif-settings: the OMS Settings page the CEO types the key in). The key is never returned (only its
+ *   last 4 characters), logged or put in an error, and never stored as plain text: it is sealed with AES-256-GCM
+ *   under chat's keyring KEK (gif-key-seal.ts); with no keyring a key is refused (503 GIF_KEYRING_REQUIRED), and a
+ *   row that is not sealed is never used. On with no key, or no CHAT_PUBLIC_URL to serve the media from = 503 GIF_NOT_CONFIGURED.
  * - Search: per-user rate limit (gif) before the cache, an in-memory LRU cache of provider pages (10 min, 500),
  *   a 5 s timeout, no redirects, a 1 MB answer cap.
  * - Media: <CHAT_PUBLIC_URL>/api/v1/gifs/m/<ticket>/<id>/<preview|full>. The ticket is the P1d file ticket made with
@@ -101,6 +108,8 @@ export type GifSettingsStatus = {
   provider: string | null;
   configured: boolean;
   enabled: boolean;
+  /** the stored key's last 4 characters, so the CEO can tell which key is set; never more */
+  key_last4: string | null;
 };
 export type GifItem = {
   id: string;
@@ -182,6 +191,8 @@ export class GifService {
     private readonly now: () => number = Date.now,
     private readonly log: (line: string) => void = (l) => console.log(l),
     private readonly env: NodeJS.ProcessEnv = process.env,
+    private readonly keyring: () => MessageKeyring | null = () =>
+      messageKeyring(),
   ) {}
 
   async search(userId: string, input: GifSearchInput): Promise<GifPage> {
@@ -461,9 +472,28 @@ export class GifService {
       provider: Object.prototype.hasOwnProperty.call(GIF_PROVIDER_IMPLS, p)
         ? GIF_PROVIDER_IMPLS[p]
         : null,
-      key: k && GIF_KEY_RE.test(k) ? k : null,
+      key: k ? this.openStoredKey(k) : null,
     };
     return this.settings;
+  }
+
+  /** A sealed row that opens to a well-formed key; anything else (plain text, a lost key id, tampering) = null. */
+  private openStoredKey(stored: string): string | null {
+    if (!isSealedGifKey(stored)) {
+      this.log(
+        JSON.stringify({ event: 'chat.gif.key', problem: 'not_sealed' }),
+      );
+      return null;
+    }
+    try {
+      const k = openGifKey(stored, this.keyring());
+      return GIF_KEY_RE.test(k) ? k : null;
+    } catch {
+      this.log(
+        JSON.stringify({ event: 'chat.gif.key', problem: 'unreadable' }),
+      );
+      return null;
+    }
   }
 
   /** For the trusted client: which provider, whether a key is stored, whether the flag is on. Never the key. */
@@ -474,6 +504,7 @@ export class GifService {
       provider: provider?.name ?? null,
       configured: !!provider && !!key,
       enabled: gifProxyOn(this.env),
+      key_last4: key ? key.slice(-4) : null,
     };
   }
 
@@ -493,6 +524,15 @@ export class GifService {
       );
     if (hasKey && (typeof key !== 'string' || !GIF_KEY_RE.test(key)))
       throw bad('The key has the wrong format!||សោមានទម្រង់មិនត្រឹមត្រូវ!');
+    const kr = hasKey ? this.keyring() : null;
+    if (hasKey && !kr)
+      throw notConfigured(
+        'GIF_KEYRING_REQUIRED',
+        'Chat has no key file to seal the key with (CHAT_MESSAGE_KEYS_FILE)!||Chat មិនមានឯកសារសោសម្រាប់ចាក់សោ key ទេ (CHAT_MESSAGE_KEYS_FILE)!',
+      );
+    // sealed before anything is written, so a key is never stored as plain text
+    const sealed =
+      hasKey && kr && typeof key === 'string' ? sealGifKey(key, kr) : null;
     const upsert = (k: string, value: string, description: string) =>
       this.prisma.settings.upsert({
         where: { key: k },
@@ -500,10 +540,10 @@ export class GifService {
         create: { hash: generateHash(), key: k, value, description },
       });
     await upsert(GIF_SETTING_PROVIDER, provider, 'GIF search provider (P3 T2)');
-    if (hasKey)
+    if (sealed)
       await upsert(
         GIF_SETTING_KEY,
-        key,
+        sealed,
         'GIF search provider key (P3 T2), set from OMS Settings',
       );
     if (clear)
