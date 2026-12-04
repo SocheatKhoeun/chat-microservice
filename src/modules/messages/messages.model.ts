@@ -36,6 +36,8 @@ export const MEDIA_DURATION_MS_MAX = 6 * 60 * 60 * 1000;
 export const WAVEFORM_B64_RE =
   /^(?=.{4,88}$)(?!.{86}(?!==)..$)(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
+import { PollDto, PollRow, pollView } from './polls.model';
+
 /** P3b B2: the longest quote (UTF-16 code units). */
 export const QUOTE_MAX_LENGTH = 1024;
 
@@ -665,6 +667,8 @@ type MessageInput = Pick<
   | 'created_at'
 > &
   Partial<Pick<messages, 'quote_offset' | 'quote_length' | 'is_silent'>> & {
+    /** P3d */
+    poll?: PollRow | null;
     replied_message?: RepliedMessageInput | null;
     attachments?: Pick<message_attachments, 'id' | 'file_url' | 'file_type'>[];
     reactions?: Pick<
@@ -818,6 +822,14 @@ export class MessageResponseDto implements Pick<
   })
   is_silent: boolean;
 
+  @ApiPropertyOptional({
+    type: PollDto,
+    nullable: true,
+    description:
+      'P3d: a poll or quiz (content is its readable fallback). Counts, your vote and quiz answers come from GET .../poll and the list.',
+  })
+  poll: PollDto | null;
+
   @ApiProperty({
     description:
       'Whether this message is pinned in its conversation. Distinct from pinning a *conversation* to the top of the inbox.',
@@ -873,6 +885,14 @@ export class MessageResponseDto implements Pick<
       ? new RepliedMessageDto(message.replied_message)
       : null;
     this.is_silent = message.is_silent === true;
+    this.poll =
+      message.poll && !message.deleted_at
+        ? pollView(message.poll, {
+            userId: null,
+            creatorId: message.sender_id,
+            myMask: null,
+          })
+        : null;
     this.quote = quoteIn(
       this.replied_message?.content,
       message.quote_offset,
