@@ -52,12 +52,33 @@ interface SocketData {
   /** P1b: the OMS session reference of the token (revoke push and re-check match on it). */
   sid?: string;
   authenticated?: Promise<void>;
-  typingIn?: Set<string>;
+  /** chat-typing-user-rooms: the rooms each open typing:start went to, so stop/disconnect reach the same sockets. */
+  typingIn?: Map<string, string[]>;
   /** chat-join-gap: the message:new push sequence when the socket was accepted. */
   pushSeqAtAccept?: number;
 }
 
 type AuthenticatedSocket = Socket<any, any, any, SocketData>;
+
+/**
+ * chat-typing-user-rooms (G 2026-12-05): typing went only to the conversation room, which a client joins for the
+ * open chat, so the /messages list could not show "typing" on other rows. It now also goes to each other active
+ * member's user room (one emit to the union, so a socket in both gets it once). Same payload, no content.
+ */
+export function typingRooms(
+  conversation: {
+    hash: string;
+    members: { user_id: string; left_at: Date | null }[];
+  },
+  typerId: string,
+): string[] {
+  const others = new Set(
+    conversation.members
+      .filter((m) => !m.left_at && m.user_id !== typerId)
+      .map((m) => m.user_id),
+  );
+  return [conversationRoom(conversation.hash), ...[...others].map(userRoom)];
+}
 
 interface WsAck<T = unknown> {
   success: boolean;
@@ -260,8 +281,8 @@ export class ChatGateway
 
     // this.logger.debug(`user ${user.id} disconnected`);
 
-    for (const conversationHash of client.data.typingIn ?? []) {
-      client.to(conversationRoom(conversationHash)).emit('typing:stop', {
+    for (const [conversationHash, rooms] of client.data.typingIn ?? []) {
+      client.to(rooms).emit('typing:stop', {
         conversation_hash: conversationHash,
         user_id: user.id,
       });
@@ -447,18 +468,22 @@ export class ChatGateway
     return this.handle(client, async (user) => {
       const dto = await validateDto(TypingDto, body);
 
-      await this.conversationsService.assertMembership(
+      const conversation = await this.conversationsService.assertMembership(
         dto.conversation_hash,
         user.id,
       );
-
+      const now = typingRooms(conversation, user.id);
+      let rooms = now;
       if (event === 'typing:start') {
-        (client.data.typingIn ??= new Set()).add(dto.conversation_hash);
+        (client.data.typingIn ??= new Map()).set(dto.conversation_hash, now);
       } else {
+        // a stop reaches everyone the start reached, and anyone new
+        const before = client.data.typingIn?.get(dto.conversation_hash) ?? [];
+        rooms = [...new Set([...now, ...before])];
         client.data.typingIn?.delete(dto.conversation_hash);
       }
 
-      client.to(conversationRoom(dto.conversation_hash)).emit(event, {
+      client.to(rooms).emit(event, {
         conversation_hash: dto.conversation_hash,
         user_id: user.id,
       });
