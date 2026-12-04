@@ -173,6 +173,8 @@ describe('P3g A8 mark as unread: counts as unread', () => {
                 sender_id: { not: 'me' },
                 reads: { none: { user_id: 'me' } },
                 hides: { none: { user_id: 'me' } },
+                // T4: an expired message is not unread
+                erased_at: null,
                 OR: [{ topic_id: null }, { topic: { status: 1 } }],
               },
             },

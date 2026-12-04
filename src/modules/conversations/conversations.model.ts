@@ -231,6 +231,14 @@ export class ConversationListItemDto implements Pick<
   })
   is_marked_unread: boolean;
 
+  @ApiPropertyOptional({
+    description:
+      'T4: the disappearing-messages timer of this direct chat in seconds (86400, 604800 or 2592000); null = off.',
+    type: Number,
+    nullable: true,
+  })
+  disappear_after_s: number | null;
+
   @ApiProperty({
     description:
       'sec-oms-11b: a chat request is pending in this direct conversation (either side). Not an accepted contact yet: leave it out of group member pickers.',
@@ -262,6 +270,7 @@ export class ConversationListItemDto implements Pick<
       unread_mention_count?: number;
       is_mentions_muted?: boolean;
       is_marked_unread?: boolean;
+      disappear_after_s?: number | null;
       request_by?: string | null;
       current_user_id?: string;
     },
@@ -286,6 +295,7 @@ export class ConversationListItemDto implements Pick<
     this.unread_mention_count = input.unread_mention_count ?? 0;
     this.is_mentions_muted = input.is_mentions_muted ?? false;
     this.is_marked_unread = input.is_marked_unread ?? false;
+    this.disappear_after_s = input.disappear_after_s ?? null;
     this.pending = !!input.request_by;
     this.requested_by_me =
       !!input.request_by && input.request_by === input.current_user_id;

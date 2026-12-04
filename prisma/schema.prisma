@@ -102,6 +102,12 @@ model conversations {
   /// sec-oms-11b: while set, the request is pending and this requester may add no content (only the trusted client opens / accepts)
   request_by  String?            @db.VarChar(255)
 
+  /// T4 disappearing messages (direct chats only): the chat's timer in seconds (null = off; DISAPPEAR_SECONDS),
+  /// who set it and when (audit). A message sent while it is on is stamped messages.expires_at.
+  disappear_after_s Int?
+  disappear_set_by  String?   @db.VarChar(255)
+  disappear_set_at  DateTime?
+
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
 
@@ -177,6 +183,11 @@ model messages {
   /// P3c B22: sent silently (no sound on the members' devices, no mobile push)
   is_silent Boolean @default(false)
 
+  /// T4: when the expiry job erases this message (null = never, or already erased); erased_at = when it did (text,
+  /// key, files, preview, poll, reactions gone; who/when/size metadata stays)
+  expires_at DateTime?
+  erased_at  DateTime?
+
   /// P3j B25: a shared officer contact: only the officer's chat id (never a name, phone or id number); set only by
   /// the trusted client (OMS api), which checks the sender's scope; each viewer's card is built by OMS per viewer
   contact_user_id String? @db.VarChar(255)
@@ -214,6 +225,7 @@ model messages {
 
   @@index([conversation_id, id])
   @@index([topic_id, id])
+  @@index([expires_at])
   @@map("messages")
 }
 
