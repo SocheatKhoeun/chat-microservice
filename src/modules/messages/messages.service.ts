@@ -4,7 +4,9 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { AttachmentsService } from '../attachments/attachments.service';
 import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
 import { ChatEventsService } from '../../common/services/chat-events/chat-events.service';
@@ -59,6 +61,8 @@ type ResolvedAttachment = {
   height: number | null;
   duration_ms: number | null;
   waveform: Uint8Array<ArrayBuffer> | null;
+  /** C4: the server-made preview of a PDF (from storage, never from the client) */
+  thumb_url?: string | null;
 };
 
 /**
@@ -105,6 +109,8 @@ export class MessagesService {
     private readonly chatEventsService: ChatEventsService,
     private readonly blocksService: BlocksService,
     private readonly mentionPush: MentionPushService = new MentionPushService(),
+    /** C4: PDF previews are read from storage on send; absent in specs that do not need them */
+    @Optional() private readonly attachments?: AttachmentsService,
   ) {}
 
   async sendMessage(
@@ -253,10 +259,23 @@ export class MessagesService {
           ? new ForbiddenException({ statusCode: 403, ...body })
           : new BadRequestException({ statusCode: 400, ...body });
       }
+      const meta = attachmentMeta(a, r.fileType);
+      // C4: a PDF's preview and its size come from storage (the thumbnail made at upload), never from the client
+      const thumb =
+        r.fileType === 'file'
+          ? await this.attachments?.thumbFor(r.fileUrl)
+          : null;
       out.push({
         file_url: r.fileUrl,
         file_type: r.fileType,
-        ...attachmentMeta(a, r.fileType),
+        ...meta,
+        ...(thumb
+          ? {
+              thumb_url: thumb.thumb_url,
+              width: thumb.width,
+              height: thumb.height,
+            }
+          : {}),
       });
     }
     const urls = out.map((a) => a.file_url);

@@ -66,6 +66,19 @@ import {
   allowUnscanned,
   clamdConfig,
 } from '../../common/security/clamd-scan';
+import {
+  PdfThumbnailer,
+  THUMB_MAX_H,
+  THUMB_MAX_W,
+  THUMB_MIME,
+} from './pdf-thumb';
+import { thumbBase, thumbPathFor } from './thumb-path';
+
+/** C4: the thumbnail's size rides in its object metadata (read back on send). */
+const META_THUMB_W = 'chat-w';
+const META_THUMB_H = 'chat-h';
+
+export type StoredThumb = { thumb_url: string; width: number; height: number };
 
 @Injectable()
 export class AttachmentsService {
@@ -82,6 +95,9 @@ export class AttachmentsService {
   unscannedAllowed = allowUnscanned();
 
   private readonly fileLog = new Logger('ChatFiles');
+
+  /** C4: page-1 previews of PDFs (worker thread, bounded). Specs replace it. */
+  thumbnailer: Pick<PdfThumbnailer, 'render'> = new PdfThumbnailer();
 
   constructor(
     private readonly settingService: SettingService,
@@ -235,46 +251,116 @@ export class AttachmentsService {
     const key = uploadProofKey(await this.settingService.getSecret());
     const path = signUploadPath(key, uploaderId, fileType, type.ext);
 
+    // C4: the preview renders while the file is stored; it never holds up or fails the upload
+    const thumbing =
+      type.mime === 'application/pdf'
+        ? this.thumbnailer.render(buffer).catch(() => null)
+        : null;
     try {
-      const disposition = contentDisposition(type, uploadedName(originalName));
-      if (this.encryptFiles) {
-        // P1d: the bucket only ever sees ciphertext; type, name and size ride in metadata for chat's own download
-        const sealed = sealFile(buffer, this.encryptFiles);
-        await this.s3Client.putObject(
-          this.bucketName,
-          path,
-          sealed.body,
-          sealed.size,
-          {
-            'Content-Type': 'application/octet-stream',
-            [META_KEY]: sealed.wrappedKey,
-            [META_SIZE]: String(buffer.length),
-            [META_MIME]: type.mime,
-            [META_DISPOSITION]: disposition,
-          },
-        );
-      } else
-        await this.s3Client.putObject(
-          this.bucketName,
-          path,
-          buffer,
-          buffer.length,
-          {
-            'Content-Type': type.mime,
-            'Content-Disposition': disposition,
-          },
-        );
+      await this.store(
+        path,
+        buffer,
+        type.mime,
+        contentDisposition(type, uploadedName(originalName)),
+      );
     } catch (error) {
       console.log(error);
       throw new InternalServerErrorException(
         'Failed to upload file!||បរាជ័យក្នុងការផ្ទុកឡើងឯកសារ!',
       );
     }
+    const thumb = await this.storeThumb(path, await thumbing);
 
     return new UploadedAttachmentDto({
       file_url: path,
       file_type: fileType,
+      ...(thumb ?? {}),
     });
+  }
+
+  /** One object into the bucket: sealed when this host encrypts files (P1d), else as it is. */
+  private async store(
+    path: string,
+    bytes: Buffer,
+    mime: string,
+    disposition: string,
+    extra: Record<string, string> = {},
+  ) {
+    if (this.encryptFiles) {
+      // P1d: the bucket only ever sees ciphertext; type, name and size ride in metadata for chat's own download
+      const sealed = sealFile(bytes, this.encryptFiles);
+      await this.s3Client.putObject(
+        this.bucketName,
+        path,
+        sealed.body,
+        sealed.size,
+        {
+          'Content-Type': 'application/octet-stream',
+          [META_KEY]: sealed.wrappedKey,
+          [META_SIZE]: String(bytes.length),
+          [META_MIME]: mime,
+          [META_DISPOSITION]: disposition,
+          ...extra,
+        },
+      );
+    } else
+      await this.s3Client.putObject(
+        this.bucketName,
+        path,
+        bytes,
+        bytes.length,
+        {
+          'Content-Type': mime,
+          'Content-Disposition': disposition,
+          ...extra,
+        },
+      );
+  }
+
+  /** C4: stores a rendered preview next to its file (sealed like the file). A failure only means no preview. */
+  private async storeThumb(
+    filePath: string,
+    thumb: { width: number; height: number; image: Buffer } | null,
+  ): Promise<StoredThumb | null> {
+    if (!thumb) return null;
+    const thumbPath = thumbPathFor(filePath);
+    try {
+      await this.store(thumbPath, thumb.image, THUMB_MIME, 'inline', {
+        [META_THUMB_W]: String(thumb.width),
+        [META_THUMB_H]: String(thumb.height),
+      });
+    } catch (e) {
+      this.fileLog.warn(
+        JSON.stringify({
+          event: 'chat.thumb.store_failed',
+          error: (e instanceof Error ? e.name : 'error').slice(0, 40),
+        }),
+      );
+      return null;
+    }
+    return { thumb_url: thumbPath, width: thumb.width, height: thumb.height };
+  }
+
+  /**
+   * C4, on send: the stored preview of this uploaded PDF and its size, read from storage (never from the client).
+   * Null when there is none or storage cannot say.
+   */
+  async thumbFor(filePath: string): Promise<StoredThumb | null> {
+    if (!filePath.endsWith('.pdf')) return null;
+    const thumbPath = thumbPathFor(filePath);
+    try {
+      await this.initS3();
+      const st = await this.s3Client.statObject(this.bucketName, thumbPath);
+      const meta = st.metaData as Record<string, string | undefined>;
+      const width = Number(meta[META_THUMB_W]);
+      const height = Number(meta[META_THUMB_H]);
+      const ok = (n: number, max: number) =>
+        Number.isInteger(n) && n >= 1 && n <= max;
+      if (!ok(width, THUMB_MAX_W) || !ok(height, THUMB_MAX_H)) return null;
+      return { thumb_url: thumbPath, width, height };
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -283,7 +369,9 @@ export class AttachmentsService {
    * chat-avatar-members-mayopen: also the photo of a conversation the viewer is an active member of (avatar_url holds
    * the uploader's signed path; before, only the uploader could open the group photo).
    */
-  async mayOpen(viewerId: string, path: string): Promise<boolean> {
+  async mayOpen(viewerId: string, servedPath: string): Promise<boolean> {
+    // C4: a thumbnail opens exactly when its file does
+    const path = thumbBase(servedPath) ?? servedPath;
     const own = verifyUploadPath(
       uploadProofKey(await this.settingService.getSecret()),
       viewerId,
