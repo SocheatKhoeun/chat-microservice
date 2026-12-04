@@ -128,6 +128,8 @@ export type SendOptions = {
   scheduled?: boolean;
   /** P3d: this message is a poll (PollsService builds it; the content is its fallback text) */
   poll?: Omit<Prisma.message_pollsCreateWithoutMessageInput, 'votes'>;
+  /** P3j B25: a shared officer contact (set only by the trusted client route) */
+  contactUserId?: string;
 };
 
 @Injectable()
@@ -181,6 +183,7 @@ export class MessagesService {
           : {}),
         ...(dto.silent === true ? { is_silent: true } : {}),
         ...(opts.poll ? { poll: { create: opts.poll } } : {}),
+        ...(opts.contactUserId ? { contact_user_id: opts.contactUserId } : {}),
         topic_id: topic?.id ?? null,
         attachments: attachments.length ? { create: attachments } : undefined,
         mentions: mentions.length
@@ -1134,6 +1137,8 @@ export class MessagesService {
         message_conent: source.message_conent,
         message_key: source.message_key,
         original_sender_id: originalSenderId,
+        // P3j: a forwarded contact stays a contact (each viewer's card is still checked by OMS)
+        contact_user_id: source.contact_user_id,
         attachments: source.attachments.length
           ? {
               create: source.attachments.map((a) => ({
