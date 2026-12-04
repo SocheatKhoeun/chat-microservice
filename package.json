@@ -24,6 +24,7 @@
     "keys": "node dist/src/cli/message-keys.js"
   },
   "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.4",
     "@nestjs/core": "^11.0.1",
@@ -42,6 +43,7 @@
     "mariadb": "^3.5.4",
     "minio": "^8.0.7",
     "multer": "^2.5.0",
+    "pdfjs-dist": "6.5.438",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "socket.io": "^4.8.3"

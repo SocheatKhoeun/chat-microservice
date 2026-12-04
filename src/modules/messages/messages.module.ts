@@ -9,6 +9,7 @@ import { BlocksModule } from '../blocks/blocks.module';
 import { MessagesController } from './messages.controller';
 import { MessagesService } from './messages.service';
 import { MentionPushService } from '../../common/services/mention-push/mention-push.service';
+import { AttachmentsService } from '../attachments/attachments.service';
 
 @Module({
   imports: [
@@ -24,6 +25,8 @@ import { MentionPushService } from '../../common/services/mention-push/mention-p
     SettingService,
     OauthJwtGuard,
     MentionPushService,
+    // C4: reads a PDF's stored preview on send
+    AttachmentsService,
   ],
   exports: [MessagesService],
 })
