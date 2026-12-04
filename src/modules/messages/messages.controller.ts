@@ -26,6 +26,9 @@ import {
   EditMessageDto,
   ForwardMessageDto,
   ListMessagesQueryDto,
+  MediaCountsDto,
+  MediaCountsQueryDto,
+  MediaGalleryQueryDto,
   MessageDeliveryDto,
   MessageListResponseDto,
   MessageReactionDto,
@@ -42,6 +45,7 @@ import {
 import { MessagesService } from './messages.service';
 import { ScheduledMessagesService } from './scheduled-messages.service';
 import { PollsService } from './polls.service';
+import { MediaGalleryService } from './media-gallery.service';
 import { CreatePollDto, PollDto, PollVoteDto } from './polls.model';
 
 @ApiTags('Mobile - Messages')
@@ -53,6 +57,7 @@ export class MessagesController {
     private readonly messagesService: MessagesService,
     private readonly scheduledMessages: ScheduledMessagesService,
     private readonly polls: PollsService,
+    private readonly mediaGallery: MediaGalleryService,
   ) {}
 
   // P3d B23: polls and quizzes (the message itself is ordinary text with a poll field)
@@ -227,6 +232,46 @@ export class MessagesController {
       typeof topicHash === 'string' && topicHash
         ? topicHash.slice(0, 64)
         : undefined,
+    );
+  }
+
+  // P3f C15: shared media, files, voice, audio and links (the chat's "Shared media" tabs)
+  @Get(':conversation_hash/media/counts')
+  @ApiOperation({
+    summary:
+      'P3f: how many photos/videos, files, voice notes and audio files the conversation holds (links are not counted).',
+  })
+  @ApiOkResponse({ type: MediaCountsDto })
+  @ApiNotFoundResponse({ description: 'The conversation does not exist.' })
+  mediaCounts(
+    @Req() req: { user: { id: string } },
+    @Param('conversation_hash') conversationHash: string,
+    @Query() query: MediaCountsQueryDto,
+  ) {
+    return this.mediaGallery.counts(
+      req.user.id,
+      conversationHash,
+      query.topic_hash,
+    );
+  }
+
+  @Get(':conversation_hash/media')
+  @ApiOperation({
+    summary:
+      'P3f: messages with media, files, voice notes, audio or links, newest first (one row per message; show its attachments of the asked kind).',
+  })
+  @ApiOkResponse({ type: MessageListResponseDto })
+  @ApiNotFoundResponse({ description: 'The conversation does not exist.' })
+  async listMedia(
+    @Req() req: { user: { id: string } },
+    @Param('conversation_hash') conversationHash: string,
+    @Query() query: MediaGalleryQueryDto,
+  ) {
+    const userId = req.user.id;
+    // a link may sit in a poll's fallback text: show the poll as this viewer may see it
+    return this.polls.withViews(
+      userId,
+      await this.mediaGallery.list(userId, conversationHash, query),
     );
   }
 

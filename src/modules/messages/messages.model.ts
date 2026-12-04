@@ -1078,3 +1078,95 @@ export class UnreadMentionListDto {
     this.total = total;
   }
 }
+
+/** P3f C15: the shared-media tabs (voice = voice notes, audio = other audio files). */
+export const MEDIA_KINDS = [
+  'media',
+  'files',
+  'voice',
+  'audio',
+  'links',
+] as const;
+export type MediaKind = (typeof MEDIA_KINDS)[number];
+
+export class MediaGalleryQueryDto {
+  @ApiProperty({
+    enum: MEDIA_KINDS,
+    description:
+      'media = photos and videos, files = documents, voice = voice notes, audio = other audio, links = messages with an http(s) link.',
+  })
+  @IsIn(MEDIA_KINDS)
+  type!: MediaKind;
+
+  @ApiPropertyOptional({
+    description:
+      'Return messages older than this message id (cursor-based pagination).',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  cursor?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Max messages per page: 1-100 (default 30); links 1-50 (default 20). Links scan at most 2000 messages per call, so a links page can hold fewer than `limit` with a non-null next_cursor: keep paging until it is null.',
+    default: 30,
+    maximum: 100,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Only this group topic (its hash), or "general" for messages outside any topic. Omit for all.',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  topic_hash?: string;
+}
+
+export class MediaCountsQueryDto {
+  @ApiPropertyOptional({
+    description:
+      'Only this group topic (its hash), or "general". Omit for all.',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  topic_hash?: string;
+}
+
+/** P3f C15: attachments of each kind in the conversation (links are not counted). */
+export class MediaCountsDto {
+  @ApiProperty({ description: 'Photos and videos.' })
+  media: number;
+
+  @ApiProperty({ description: 'Documents.' })
+  files: number;
+
+  @ApiProperty({ description: 'Voice notes.' })
+  voice: number;
+
+  @ApiProperty({ description: 'Other audio files.' })
+  audio: number;
+
+  constructor(c: {
+    media: number;
+    files: number;
+    voice: number;
+    audio: number;
+  }) {
+    this.media = c.media;
+    this.files = c.files;
+    this.voice = c.voice;
+    this.audio = c.audio;
+  }
+}
