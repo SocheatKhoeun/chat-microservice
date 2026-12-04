@@ -33,17 +33,85 @@ import {
   ReactToMessageDto,
   RemoveReactionQueryDto,
   SearchMessagesQueryDto,
+  ScheduleMessageDto,
+  ScheduledMessageDto,
+  ScheduledMessageListDto,
   SendMessageDto,
   UnreadMentionListDto,
 } from './messages.model';
 import { MessagesService } from './messages.service';
+import { ScheduledMessagesService } from './scheduled-messages.service';
 
 @ApiTags('Mobile - Messages')
 @ApiBearerAuth()
 @UseGuards(OauthJwtGuard)
 @Controller('v1/conversations')
 export class MessagesController {
-  constructor(private readonly messagesService: MessagesService) {}
+  constructor(
+    private readonly messagesService: MessagesService,
+    private readonly scheduledMessages: ScheduledMessagesService,
+  ) {}
+
+  // P3c B21: scheduled send. Declared before the :message_hash routes; only the sender sees their queue.
+  @Get(':conversation_hash/scheduled')
+  @ApiOperation({
+    summary: 'Your scheduled messages in this conversation (only yours).',
+  })
+  @ApiOkResponse({ type: ScheduledMessageListDto })
+  listScheduled(
+    @Req() req: { user: { id: string } },
+    @Param('conversation_hash') conversationHash: string,
+  ) {
+    return this.scheduledMessages.list(req.user.id, conversationHash);
+  }
+
+  @Post(':conversation_hash/scheduled')
+  @ApiOperation({
+    summary:
+      'Schedule a message (send_at 10 s to 1 year ahead). Every send check runs now and again when it is sent.',
+  })
+  @ApiCreatedResponse({ type: ScheduledMessageDto })
+  scheduleMessage(
+    @Req() req: { user: { id: string } },
+    @Param('conversation_hash') conversationHash: string,
+    @Body() dto: ScheduleMessageDto,
+  ) {
+    return this.scheduledMessages.schedule(req.user.id, conversationHash, dto);
+  }
+
+  @Post(':conversation_hash/scheduled/:scheduled_hash/send')
+  @ApiOperation({ summary: 'Send a scheduled (or failed) message now.' })
+  @ApiCreatedResponse({ type: MessageResponseDto })
+  sendScheduledNow(
+    @Req() req: { user: { id: string } },
+    @Param('conversation_hash') conversationHash: string,
+    @Param('scheduled_hash') scheduledHash: string,
+  ) {
+    return this.scheduledMessages.sendNow(
+      req.user.id,
+      conversationHash,
+      scheduledHash,
+    );
+  }
+
+  @Delete(':conversation_hash/scheduled/:scheduled_hash')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Cancel a scheduled message (or clear a failed one).',
+  })
+  @ApiNoContentResponse()
+  @ApiNotFoundResponse()
+  cancelScheduled(
+    @Req() req: { user: { id: string } },
+    @Param('conversation_hash') conversationHash: string,
+    @Param('scheduled_hash') scheduledHash: string,
+  ) {
+    return this.scheduledMessages.cancel(
+      req.user.id,
+      conversationHash,
+      scheduledHash,
+    );
+  }
 
   @Get('search/messages')
   @ApiOperation({

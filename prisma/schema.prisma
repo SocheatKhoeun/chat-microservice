@@ -69,6 +69,7 @@ model users {
   original_sent_messages messages[]             @relation("MessageOriginalSender")
   message_reactions      message_reactions[]
   message_hides          message_hides[]
+  scheduled_messages     scheduled_messages[]
   message_reads          message_reads[]
   message_deliveries     message_deliveries[]
   calls                  calls[]
@@ -110,6 +111,7 @@ model conversations {
   folder_items conversation_folder_items[]
   topics       conversation_topics[]
   mentions     message_mentions[]
+  scheduled    scheduled_messages[]
 
   drafts conversation_drafts[]
 
@@ -164,6 +166,9 @@ model messages {
   /// P3a-b B2: the part of the replied message this reply quotes (UTF-16 offset/length into its text); null = none
   quote_offset Int?
   quote_length Int?
+
+  /// P3c B22: sent silently (no sound on the members' devices, no mobile push)
+  is_silent Boolean @default(false)
 
   // Topic in a group; null = General (no topic)
   topic_id Int?
@@ -500,4 +505,31 @@ enum call_participant_status {
   left
   rejected
   missed
+}
+
+/// P3c B21 (messages-telegram): a message its sender scheduled. Its text, reply, quote, mentions and attachments wait
+/// encrypted in payload (same envelope as messages.message_conent/message_key) until send_at; then the timer sends it
+/// through the normal send checks and deletes the row. Only the sender sees or cancels it.
+model scheduled_messages {
+  id              Int       @id @default(autoincrement())
+  /// becomes the sent message's hash, so a retried send cannot post twice
+  hash            String    @unique @db.VarChar(32)
+  conversation_id Int
+  sender_id       String    @db.VarChar(255)
+  payload         String    @db.MediumText
+  payload_key     String?   @db.VarChar(255)
+  is_silent       Boolean   @default(false)
+  send_at         DateTime
+  /// pending | sending | failed
+  status          String    @default("pending") @db.VarChar(16)
+  error_code      String?   @db.VarChar(64)
+  claimed_at      DateTime?
+  created_at      DateTime  @default(now())
+
+  conversation conversations @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+  sender       users         @relation(fields: [sender_id], references: [id], onDelete: Cascade)
+
+  @@index([status, send_at])
+  @@index([sender_id, conversation_id])
+  @@index([conversation_id])
 }

@@ -54,7 +54,7 @@ import {
   encryptMessageContent,
 } from '../../common/utils/message-crypto.util';
 
-type ResolvedAttachment = {
+export type ResolvedAttachment = {
   file_url: string;
   file_type: string;
   is_voice: boolean;
@@ -111,6 +111,16 @@ export const notHiddenFor = (userId: string) =>
     hides: { none: { user_id: userId } },
   }) satisfies Prisma.messagesWhereInput;
 
+/** P3c: how the scheduled-message timer sends (a user's own send passes none). */
+export type SendOptions = {
+  /** the scheduled row's hash becomes the message hash, so a retried send can never post twice */
+  hash?: string;
+  /** attachments proven when the message was queued */
+  resolved?: ResolvedAttachment[];
+  /** sent by the timer: the rate limit was spent when the user queued it */
+  scheduled?: boolean;
+};
+
 @Injectable()
 export class MessagesService {
   constructor(
@@ -128,11 +138,86 @@ export class MessagesService {
     currentUserId: string,
     conversationHash: string,
     dto: SendMessageDto,
+    opts: SendOptions = {},
   ): Promise<MessageResponseDto> {
-    // P0: one budget for REST + socket sends (the gateway calls this too)
-    chatRateLimiter.assert('send', currentUserId);
+    // P0: one budget for REST + socket sends (the gateway calls this too); P3c: a scheduled send spent it when queued
+    if (!opts.scheduled) chatRateLimiter.assert('send', currentUserId);
 
-    if (!dto.content && !dto.attachments?.length)
+    const {
+      conversation,
+      topic,
+      repliedMessage,
+      quote,
+      attachments,
+      mentions,
+    } = await this.prepareSend(
+      currentUserId,
+      conversationHash,
+      dto,
+      opts.resolved,
+    );
+
+    const created = await this.prismaService.messages.create({
+      data: {
+        hash: opts.hash ?? generateHash(),
+        conversation_id: conversation.id,
+        sender_id: currentUserId,
+        type: dto.type ?? message_type.text,
+        ...encryptMessageContent(dto.content),
+        replied_message_id: repliedMessage?.id,
+        ...(quote
+          ? { quote_offset: quote.offset, quote_length: quote.length }
+          : {}),
+        ...(dto.silent === true ? { is_silent: true } : {}),
+        topic_id: topic?.id ?? null,
+        attachments: attachments.length ? { create: attachments } : undefined,
+        mentions: mentions.length
+          ? {
+              create: mentions.map((m) => ({
+                conversation_id: conversation.id,
+                mentioned_user_id: m.user_id,
+                text_offset: m.offset,
+                text_length: m.length,
+              })),
+            }
+          : undefined,
+      },
+      include: {
+        replied_message: true,
+        attachments: true,
+        reactions: true,
+        reads: true,
+        deliveries: true,
+        mentions: true,
+      },
+    });
+
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
+    const response = new MessageResponseDto(created, baseUrl);
+    this.broadcastToConversation(conversation, 'message:new', response);
+    this.notifyMentions(
+      conversation,
+      response,
+      currentUserId,
+      mentionedUsers(mentions),
+    );
+
+    return response;
+  }
+
+  /**
+   * Every check a send makes, without sending: membership, a pending requester, a block, the topic, the reply and
+   * its quote, the attachments and the mentions. P3c runs it when a message is scheduled and again when the timer
+   * sends it, so a member who left, a new block or a closed topic stops a queued message too.
+   * resolved: attachments proven when the message was queued (their upload proofs expire); still used once only.
+   */
+  async prepareSend(
+    currentUserId: string,
+    conversationHash: string,
+    dto: SendMessageDto,
+    resolved?: ResolvedAttachment[],
+  ) {
+    if (!dto.content && !(resolved ?? dto.attachments)?.length)
       throw new BadRequestException(
         'A message needs content, an attachment, or both!||សារត្រូវការអត្ថបទ ឬឯកសារភ្ជាប់ណាមួយ!',
       );
@@ -206,62 +291,23 @@ export class MessagesService {
           'The quote must be a part of the replied message text!||សម្រង់ត្រូវតែជាផ្នែកមួយនៃអត្ថបទសារដែលឆ្លើយតប!',
       });
 
-    const attachments = await this.resolveAttachments(
-      currentUserId,
-      dto.attachments,
-    );
+    const attachments = resolved
+      ? await this.assertAttachmentsUnused(resolved)
+      : await this.resolveAttachments(currentUserId, dto.attachments);
     const mentions = this.assertMentions(
       conversation,
       currentUserId,
       dto.content,
       dto.mentions,
     );
-
-    const created = await this.prismaService.messages.create({
-      data: {
-        hash: generateHash(),
-        conversation_id: conversation.id,
-        sender_id: currentUserId,
-        type: dto.type ?? message_type.text,
-        ...encryptMessageContent(dto.content),
-        replied_message_id: repliedMessage?.id,
-        ...(quote
-          ? { quote_offset: quote.offset, quote_length: quote.length }
-          : {}),
-        topic_id: topic?.id ?? null,
-        attachments: attachments.length ? { create: attachments } : undefined,
-        mentions: mentions.length
-          ? {
-              create: mentions.map((m) => ({
-                conversation_id: conversation.id,
-                mentioned_user_id: m.user_id,
-                text_offset: m.offset,
-                text_length: m.length,
-              })),
-            }
-          : undefined,
-      },
-      include: {
-        replied_message: true,
-        attachments: true,
-        reactions: true,
-        reads: true,
-        deliveries: true,
-        mentions: true,
-      },
-    });
-
-    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
-    const response = new MessageResponseDto(created, baseUrl);
-    this.broadcastToConversation(conversation, 'message:new', response);
-    this.notifyMentions(
+    return {
       conversation,
-      response,
-      currentUserId,
-      mentionedUsers(mentions),
-    );
-
-    return response;
+      topic,
+      repliedMessage,
+      quote,
+      attachments,
+      mentions,
+    };
   }
 
   /**
@@ -310,6 +356,14 @@ export class MessagesService {
           : {}),
       });
     }
+    return this.assertAttachmentsUnused(out);
+  }
+
+  /** An upload is attached to one message only (P3c: checked again when a scheduled message is sent). */
+  private async assertAttachmentsUnused(
+    out: ResolvedAttachment[],
+  ): Promise<ResolvedAttachment[]> {
+    if (!out.length) return out;
     const urls = out.map((a) => a.file_url);
     const used =
       new Set(urls).size !== urls.length ||
@@ -1182,8 +1236,12 @@ export class MessagesService {
         message_id: message.id,
         topic_id: message.topic_id,
         sender_id: senderId,
+        // P3c B22: a silent message shows its mention without a sound (field only then: old payload unchanged)
+        ...(message.is_silent ? { is_silent: true } : {}),
       }),
     );
+    // P3c B22: a silent message sends no mobile push
+    if (message.is_silent) return;
     const wake = userIds.filter(
       (id) =>
         !conversation.members.find((m) => m.user_id === id && !m.left_at)

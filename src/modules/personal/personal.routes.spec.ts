@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MessagesController } from '../messages/messages.controller';
 import { MessagesService } from '../messages/messages.service';
+import { ScheduledMessagesService } from '../messages/scheduled-messages.service';
 import { PersonalController } from './personal.controller';
 import { PersonalService } from './personal.service';
 
@@ -51,6 +52,7 @@ describe('P2 routes win over the message routes', () => {
       providers: [
         { provide: PersonalService, useValue: personal },
         { provide: MessagesService, useValue: messages },
+        { provide: ScheduledMessagesService, useValue: {} },
       ],
     }).compile();
     app = mod.createNestApplication();
