@@ -174,6 +174,9 @@ model messages {
   /// P3d B23: set when this message is a poll or quiz (its content is the readable fallback)
   poll message_polls?
 
+  /// P3e B20: the server-fetched preview of the text's first link
+  link_preview message_link_previews?
+
   // Topic in a group; null = General (no topic)
   topic_id Int?
 
@@ -571,4 +574,16 @@ model poll_votes {
 
   @@unique([poll_id, user_id])
   @@index([user_id])
+}
+
+/// P3e B20 (messages-telegram): the preview of a message's first link, fetched by the server (never by a client),
+/// stored encrypted in payload (the messages envelope): url, site name, title, description; no image.
+model message_link_previews {
+  id          Int      @id @default(autoincrement())
+  message_id  Int      @unique
+  payload     String   @db.Text
+  payload_key String?  @db.VarChar(255)
+  created_at  DateTime @default(now())
+
+  message messages @relation(fields: [message_id], references: [id], onDelete: Cascade)
 }

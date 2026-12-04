@@ -87,6 +87,11 @@ export class WsSendMessageDto {
   @IsOptional()
   @IsBoolean()
   silent?: boolean;
+
+  // P3e: false = no link preview
+  @IsOptional()
+  @IsBoolean()
+  link_preview?: boolean;
 }
 
 export class CallInviteDto {
