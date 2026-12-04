@@ -14,6 +14,7 @@ import { TopicsModule } from './modules/topics/topics.module';
 import { HealthModule } from './modules/health/health.module';
 import { PersonalModule } from './modules/personal/personal.module';
 import { GifsModule } from './modules/gifs/gifs.module';
+import { StickersModule } from './modules/stickers/stickers.module';
 import { RequestLogMiddleware } from './common/middleware/request-log.middleware';
 
 @Module({
@@ -33,6 +34,8 @@ import { RequestLogMiddleware } from './common/middleware/request-log.middleware
     TopicsModule,
     HealthModule,
     GifsModule,
+    // messages-tg-t3-stickers (CHAT_STICKERS=on)
+    StickersModule,
   ],
   controllers: [AppController],
   providers: [AppService],

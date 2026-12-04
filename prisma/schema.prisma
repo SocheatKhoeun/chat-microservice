@@ -187,6 +187,10 @@ model messages {
   /// P3e B20: the server-fetched preview of the text's first link
   link_preview message_link_previews?
 
+  /// T3: a sticker message points at its sticker (never a copy); the content is the sticker's emoji (fallback)
+  sticker_id Int?
+  sticker    stickers? @relation(fields: [sticker_id], references: [id], onDelete: Restrict)
+
   // Topic in a group; null = General (no topic)
   topic_id Int?
 
@@ -619,4 +623,59 @@ model conversation_clears {
 
   @@index([conversation_id, id])
   @@map("conversation_clears")
+}
+
+/// messages-tg-t3-stickers: sticker packs. scope oms = the platform super admin's packs (org_id null); scope org = one
+/// organization's packs, managed by its owners/admins (org_id is the OMS organization id). Never hard-deleted.
+enum sticker_pack_scope {
+  oms
+  org
+}
+
+model sticker_packs {
+  id               Int                @id @default(autoincrement())
+  hash             String             @unique @db.VarChar(32)
+  scope            sticker_pack_scope
+  org_id           String?            @db.VarChar(64)
+  name_km          String             @db.VarChar(80)
+  name_en          String             @db.VarChar(80)
+  cover_sticker_id Int?
+  sort             Int                @default(0)
+  archived_at      DateTime?
+  created_by       String             @db.VarChar(255)
+  updated_by       String?            @db.VarChar(255)
+  created_at       DateTime           @default(now())
+  updated_at       DateTime           @default(now()) @updatedAt
+
+  stickers stickers[]
+
+  @@index([scope, org_id, archived_at])
+}
+
+/// T3: one sticker image (static WebP/PNG, 128-512 px, <= 300 KB, scanned, sealed like attachments). archived = can no
+/// longer be sent (old messages still show it); blocked = taken down (the file is not served; the emoji shows).
+model stickers {
+  id          Int       @id @default(autoincrement())
+  hash        String    @unique @db.VarChar(32)
+  pack_id     Int
+  file_path   String    @db.VarChar(255)
+  mime        String    @db.VarChar(16)
+  width       Int
+  height      Int
+  size_bytes  Int
+  sha256      String    @db.Char(64)
+  emoji       String    @db.VarChar(16)
+  keywords_km String?   @db.VarChar(200)
+  keywords_en String?   @db.VarChar(200)
+  sort        Int       @default(0)
+  archived_at DateTime?
+  blocked_at  DateTime?
+  created_by  String    @db.VarChar(255)
+  created_at  DateTime  @default(now())
+
+  pack     sticker_packs @relation(fields: [pack_id], references: [id], onDelete: Restrict)
+  messages messages[]
+
+  @@unique([pack_id, sha256])
+  @@index([pack_id, archived_at])
 }

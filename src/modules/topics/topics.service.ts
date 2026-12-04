@@ -13,6 +13,7 @@ import {
   TopicMessageResponseDto,
   UpdateTopicDto,
 } from './topics.model';
+import { STICKER_INCLUDE } from '../stickers/sticker-view';
 
 @Injectable()
 export class TopicsService {
@@ -69,6 +70,7 @@ export class TopicsService {
         reactions: true,
         reads: true,
         deliveries: true,
+        sticker: STICKER_INCLUDE,
       },
     });
     const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
