@@ -537,3 +537,66 @@ describe('list carries each viewer’s own view', () => {
     expect(pp.poll).toBeNull();
   });
 });
+
+describe('sec P3 #7 + #9 polls', () => {
+  it('#7 closing twice: one poll:closed only; close and retract spend the send budget', async () => {
+    const spy = jest.spyOn(chatRateLimiter, 'assert');
+    const t = make();
+    const m = await t.svc.create('me', 'c', POLL, NOW);
+    spy.mockClear();
+    await t.svc.close('me', 'c', m.hash!);
+    const again = await t.svc.close('me', 'c', m.hash!);
+    expect(again.is_closed).toBe(true);
+    const closed = t.events.broadcastToConversation.mock.calls.filter(
+      (c: any[]) => c[2] === 'poll:closed',
+    );
+    expect(closed).toHaveLength(1);
+    expect(spy).toHaveBeenCalledWith('send', 'me');
+    spy.mockClear();
+    const q = await t.svc.create('me', 'c', POLL, NOW);
+    await t.svc.vote('sok', 'c', q.hash!, { options: [1] });
+    spy.mockClear();
+    await t.svc.retract('sok', 'c', q.hash!);
+    expect(spy).toHaveBeenCalledWith('send', 'sok');
+  });
+
+  it('#9 a poll in a deleted topic: 404 to read and to vote', async () => {
+    const t = make();
+    const m = await t.svc.create('me', 'c', POLL, NOW);
+    t.messages[0].topic = { status: 2 };
+    expect(await code(t.svc.get('sok', 'c', m.hash!))).toEqual([
+      404,
+      'POLL_NOT_FOUND',
+    ]);
+    expect(
+      await code(t.svc.vote('sok', 'c', m.hash!, { options: [0] })),
+    ).toEqual([404, 'POLL_NOT_FOUND']);
+    t.messages[0].topic = { status: 1 };
+    expect((await t.svc.get('sok', 'c', m.hash!)).question).toBe('Lunch?');
+  });
+
+  it('#9 a vote into a direct chat with a block: 403, no vote', async () => {
+    const t = make();
+    const m = await t.svc.create('me', 'c', POLL, NOW);
+    t.messages[0].topic = null;
+    const blocks = (t.msgs as any).blocksService;
+    blocks.assertNotBlocked = jest.fn(async () => {
+      throw new ForbiddenException('blocked');
+    });
+    const conv = await (t.svc as any).conversationsService.assertMembership(
+      'c',
+      'sok',
+    );
+    (t.svc as any).conversationsService.assertMembership = jest.fn(
+      async () => ({
+        ...conv,
+        type: 'direct',
+      }),
+    );
+    await expect(
+      t.svc.vote('sok', 'c', m.hash!, { options: [0] }),
+    ).rejects.toThrow('blocked');
+    expect(blocks.assertNotBlocked).toHaveBeenCalled();
+    expect(t.votes).toHaveLength(0);
+  });
+});

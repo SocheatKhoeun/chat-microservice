@@ -560,6 +560,14 @@ export class EditMessageDto {
   @ValidateNested({ each: true })
   @Type(() => MentionInputDto)
   mentions?: MentionInputDto[];
+
+  @ApiPropertyOptional({
+    description:
+      'P3e: false = no link preview (any stored one is removed), true = preview the first link. Omitted: as the message was (a sender who turned the preview off keeps it off).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  link_preview?: boolean;
 }
 
 export class ForwardMessageDto {

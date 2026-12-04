@@ -1,7 +1,10 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { ChatEventsService } from '../../common/services/chat-events/chat-events.service';
-import { encryptMessageContent } from '../../common/utils/message-crypto.util';
+import {
+  decryptMessageContent,
+  encryptMessageContent,
+} from '../../common/utils/message-crypto.util';
 import {
   LinkPreview,
   PreviewError,
@@ -113,12 +116,25 @@ export class LinkPreviewService {
 
   /** After a send: preview the text's first link, store it, tell the conversation. Never throws. */
   async attach(message: Posted, room: Room, wanted = true): Promise<boolean> {
-    if (!this.enabled || !wanted || message.deleted_at) return false;
+    return (await this.store(message, room, wanted)) === 'stored';
+  }
+
+  /**
+   * sec P3 #3: 'stale' = the message changed while the link was fetched (unsent, or edited to another first link):
+   * nothing is stored or announced, and the newer edit's own refresh decides.
+   */
+  private async store(
+    message: Posted,
+    room: Room,
+    wanted: boolean,
+  ): Promise<'stored' | 'none' | 'stale'> {
+    if (!this.enabled || !wanted || message.deleted_at) return 'none';
     const url = firstUrl(message.content);
-    if (!url) return false;
+    if (!url) return 'none';
     try {
       const preview = await this.preview(url);
-      if (!preview) return false;
+      if (!preview) return 'none';
+      if (!(await this.stillShows(message.id, url))) return 'stale';
       const sealed = encryptMessageContent(JSON.stringify(preview));
       const data = {
         payload: sealed.message_conent!,
@@ -129,20 +145,42 @@ export class LinkPreviewService {
         create: { message_id: message.id, ...data },
         update: data,
       });
+      // an unsend or an edit in the moment between the check and the write: take it back, say nothing
+      if (!(await this.stillShows(message.id, url))) {
+        await this.prismaService.message_link_previews.deleteMany({
+          where: { message_id: message.id, payload: data.payload },
+        });
+        return 'stale';
+      }
       this.announce(room, message.hash, preview);
-      return true;
+      return 'stored';
     } catch (e) {
       this.logger.warn(
         `link preview not stored: ${e instanceof Error ? e.name : 'error'}`,
       );
-      return false;
+      return 'none';
     }
   }
 
-  /** After an edit: the new text's preview replaces the old one; with none, the old one goes and members are told. */
-  async refresh(message: Posted, room: Room): Promise<void> {
+  /** The message is still there, not unsent, and its current text's first link is still this one. */
+  private async stillShows(messageId: number, url: string): Promise<boolean> {
+    const now = await this.prismaService.messages.findUnique({
+      where: { id: messageId },
+      select: { deleted_at: true, message_conent: true, message_key: true },
+    });
+    return (
+      !!now && !now.deleted_at && firstUrl(decryptMessageContent(now)) === url
+    );
+  }
+
+  /**
+   * After an edit: the new text's preview replaces the old one; with none, the old one goes and members are told.
+   * sec P3 #4: wanted=false (the sender turned it off) only removes.
+   */
+  async refresh(message: Posted, room: Room, wanted = true): Promise<void> {
     if (!this.enabled) return;
-    if (await this.attach(message, room)) return;
+    const r = await this.store(message, room, wanted);
+    if (r !== 'none') return;
     try {
       const gone = await this.prismaService.message_link_previews.deleteMany({
         where: { message_id: message.id },

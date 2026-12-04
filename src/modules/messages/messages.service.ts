@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { AttachmentsService } from '../attachments/attachments.service';
 import { LinkPreviewService } from './link-preview.service';
+import { firstUrl } from './link-preview.fetcher';
 import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
 import { ChatEventsService } from '../../common/services/chat-events/chat-events.service';
@@ -655,6 +656,7 @@ export class MessagesService {
     messageHash: string,
     dto: ReactToMessageDto,
   ): Promise<MessageReactionDto> {
+    chatRateLimiter.assert('react', currentUserId);
     const conversation = await this.conversationsService.assertMembership(
       conversationHash,
       currentUserId,
@@ -684,22 +686,24 @@ export class MessagesService {
       ReturnType<typeof this.prismaService.message_reactions.create>
     >;
     if (dto.add) {
-      // P3a B9: add next to my other emoji (the same one again changes nothing)
-      const had = await this.prismaService.message_reactions.findMany({
-        where: mine,
-      });
-      const same = had.find((r) => r.reaction === dto.reaction);
-      if (same) return new MessageReactionDto(same);
-      if (had.length >= REACTIONS_PER_USER_MAX)
-        throw new BadRequestException({
-          statusCode: 400,
-          code: 'REACTION_LIMIT',
-          message: `At most ${REACTIONS_PER_USER_MAX} reactions per message!||អាចដាក់ប្រតិកម្មបានច្រើនបំផុត ${REACTIONS_PER_USER_MAX} ក្នុងមួយសារ!`,
-        });
+      // P3a B9: add next to my other emoji (the same one again changes nothing). sec P3 #8: count and add under a
+      // lock on the message row, so parallel adds of different emoji cannot pass the cap together
       try {
-        reaction = await this.prismaService.message_reactions.create({
-          data: create,
+        const out = await this.prismaService.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM messages WHERE id = ${message.id} FOR UPDATE`;
+          const had = await tx.message_reactions.findMany({ where: mine });
+          const same = had.find((r) => r.reaction === dto.reaction);
+          if (same) return { same };
+          if (had.length >= REACTIONS_PER_USER_MAX)
+            throw new BadRequestException({
+              statusCode: 400,
+              code: 'REACTION_LIMIT',
+              message: `At most ${REACTIONS_PER_USER_MAX} reactions per message!||អាចដាក់ប្រតិកម្មបានច្រើនបំផុត ${REACTIONS_PER_USER_MAX} ក្នុងមួយសារ!`,
+            });
+          return { made: await tx.message_reactions.create({ data: create }) };
         });
+        if (out.same) return new MessageReactionDto(out.same);
+        reaction = out.made!;
       } catch (e) {
         // a second tap at the same moment: the first one's row is the answer
         if (!isUniqueConstraintViolation(e)) throw e;
@@ -742,6 +746,7 @@ export class MessagesService {
     messageHash: string,
     only?: string,
   ): Promise<void> {
+    chatRateLimiter.assert('react', currentUserId);
     const conversation = await this.conversationsService.assertMembership(
       conversationHash,
       currentUserId,
@@ -1043,8 +1048,11 @@ export class MessagesService {
       currentUserId,
       mentionedUsers(added).filter((u) => !beforeUsers.has(u)),
     );
-    // P3e: the new text's preview replaces the old one (or the old one goes)
-    void this.linkPreviews?.refresh(response, conversation);
+    // P3e: the new text's preview replaces the old one (or the old one goes). sec P3 #4: unless the sender said
+    // no: now, or at send (a link with no stored preview); a miss is retried only when the edit asks for it
+    const hadLink = !!firstUrl(decryptMessageContent(message));
+    const wanted = dto.link_preview ?? (!!message.link_preview || !hadLink);
+    void this.linkPreviews?.refresh(response, conversation, wanted);
 
     return response;
   }
@@ -1089,8 +1097,9 @@ export class MessagesService {
     });
   }
 
-  /** A direct chat with a user who blocked me (or whom I blocked) takes no new message: send, forward, schedule. */
-  private async assertDirectNotBlocked(
+  /** A direct chat with a user who blocked me (or whom I blocked) takes no new message: send, forward, schedule,
+   * and (sec P3 #9) a poll vote. */
+  async assertDirectNotBlocked(
     conversation: {
       type: conversation_type | null;
       members: { user_id: string; left_at: Date | null }[];
@@ -1162,6 +1171,15 @@ export class MessagesService {
         original_sender_id: originalSenderId,
         // P3j: a forwarded contact stays a contact (each viewer's card is still checked by OMS)
         contact_user_id: source.contact_user_id,
+        // sec P3 #4: the copy shows what the source shows (its sealed preview copied, no new fetch; none = none)
+        link_preview: source.link_preview
+          ? {
+              create: {
+                payload: source.link_preview.payload,
+                payload_key: source.link_preview.payload_key,
+              },
+            }
+          : undefined,
         attachments: source.attachments.length
           ? {
               create: source.attachments.map((a) => ({
@@ -1195,7 +1213,6 @@ export class MessagesService {
     const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new MessageResponseDto(created, baseUrl);
     this.broadcastToConversation(targetConversation, 'message:new', response);
-    void this.linkPreviews?.attach(response, targetConversation);
 
     return response;
   }

@@ -29,6 +29,8 @@ export const RATE_DEFAULTS = {
   link_preview: { limit: 30, windowS: 60 },
   // P3h clear history / delete chat (each hides every message of the chat for one or two people)
   clear: { limit: 10, windowS: 60 },
+  // sec P3 #8: each reaction add/remove is broadcast to every member (a tap-happy user stays far below)
+  react: { limit: 60, windowS: 60 },
 } as const;
 
 export type RateAction = keyof typeof RATE_DEFAULTS;
@@ -52,6 +54,8 @@ export const RATE_LIMITED_MESSAGE: Record<RateAction, string> = {
     'Too many link previews. Please wait a moment!||មើលតំណជាមុនច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
   clear:
     'Too many chats cleared. Please wait a moment!||សម្អាតការជជែកច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
+  react:
+    'Too many reactions. Please wait a moment!||ប្រតិកម្មច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
 };
 
 const positiveInt = (raw: string | undefined, fallback: number): number => {

@@ -149,6 +149,8 @@ export class PollsService {
       userId,
     );
     this.conversationsService.assertNotPendingRequester(conversation, userId);
+    // sec P3 #9: a vote is content: none into a direct chat with a block
+    await this.messagesService.assertDirectNotBlocked(conversation, userId);
     const row = await this.findPoll(conversation.id, messageHash);
     const chosen = dto.options;
     if (
@@ -190,6 +192,8 @@ export class PollsService {
     conversationHash: string,
     messageHash: string,
   ): Promise<PollDto> {
+    // sec P3 #7: each retract is broadcast to every member: the send budget
+    chatRateLimiter.assert('send', userId);
     const conversation = await this.conversationsService.assertMembership(
       conversationHash,
       userId,
@@ -221,6 +225,7 @@ export class PollsService {
     conversationHash: string,
     messageHash: string,
   ): Promise<PollDto> {
+    chatRateLimiter.assert('send', userId);
     const conversation = await this.conversationsService.assertMembership(
       conversationHash,
       userId,
@@ -240,10 +245,16 @@ export class PollsService {
         message:
           'Only its maker or an admin can close a poll!||មានតែអ្នកបង្កើត ឬអ្នកគ្រប់គ្រងទេដែលអាចបិទការស្ទង់មតិ!',
       });
-    await this.prismaService.message_polls.updateMany({
+    const { count } = await this.prismaService.message_polls.updateMany({
       where: { id: row.poll.id, closed_at: null },
       data: { closed_at: new Date(), closed_by: userId },
     });
+    // sec P3 #7: closing twice is fine, but only the close that closed it is announced
+    if (count !== 1)
+      return (await this.viewFor(
+        userId,
+        await this.findPoll(conversation.id, messageHash),
+      ))!;
     return this.afterChange(userId, conversation, messageHash, 'poll:closed');
   }
 
@@ -325,6 +336,8 @@ export class PollsService {
         sender_id: true,
         conversation_id: true,
         deleted_at: true,
+        // sec P3 #9: a poll in a deleted topic is gone with the topic (the list hides it the same way)
+        topic: { select: { status: true } },
         poll: { include: { _count: { select: { votes: true } } } },
       },
     });
@@ -332,6 +345,7 @@ export class PollsService {
       !message ||
       message.conversation_id !== conversationId ||
       message.deleted_at ||
+      (message.topic && message.topic.status !== 1) ||
       !message.poll
     )
       throw new NotFoundException({

@@ -347,17 +347,85 @@ const INVISIBLE = new RegExp(
   'g',
 );
 
+/**
+ * sec P3 #1: the same result as replace(/<[^>]*>/g, ' ') in one linear pass. That regex backtracks from every '<'
+ * when no '>' follows (n²/2 steps on a 256 KB head of '<'), and parsing is synchronous: it would block the event loop.
+ */
+export function stripTags(s: string): string {
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const lt = s.indexOf('<', i);
+    if (lt < 0) return out + s.slice(i);
+    const gt = s.indexOf('>', lt + 1);
+    // no '>' after this '<' means none after any later '<' either: the rest is text, as the regex leaves it
+    if (gt < 0) return out + s.slice(i);
+    out += s.slice(i, lt) + ' ';
+    i = gt + 1;
+  }
+}
+
+/** A raw value longer than this many times its cap is cut first (the shown text is capped anyway). */
+const RAW_FACTOR = 16;
+
 /** Plain text only: entities decoded, any tag and control character dropped, spaces collapsed, length capped. */
 export function cleanText(raw: string | undefined, max: number): string | null {
   if (!raw) return null;
-  const text = decodeEntities(raw.replace(/<[^>]*>/g, ' '))
-    .replace(/<[^>]*>/g, ' ')
+  const text = stripTags(
+    decodeEntities(stripTags(raw.slice(0, max * RAW_FACTOR))),
+  )
     .replace(INVISIBLE, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!text) return null;
   const cps = Array.from(text);
   return cps.length > max ? cps.slice(0, max - 1).join('') + '…' : text;
+}
+
+/** One meta tag longer than this is skipped (a preview value is short). */
+export const META_TAG_MAX = 16 * 1024;
+
+/**
+ * sec P3 #1: the <meta …> tags of a head in one linear pass (quotes may hold '>'). A tag with no end or an unclosed
+ * quote ends the scan: the rest of the head is malformed, and re-trying from each later '<meta' was quadratic.
+ */
+export function metaTags(head: string): string[] {
+  const out: string[] = [];
+  const open = /<meta\b/gi;
+  let m: RegExpExecArray | null;
+  while ((m = open.exec(head))) {
+    let i = m.index + 5;
+    let end = -1;
+    while (i < head.length) {
+      const c = head[i];
+      if (c === '>') {
+        end = i;
+        break;
+      }
+      if (c === '"' || c === "'") {
+        const close = head.indexOf(c, i + 1);
+        if (close < 0) return out;
+        i = close + 1;
+      } else i++;
+    }
+    if (end < 0) return out;
+    if (end + 1 - m.index <= META_TAG_MAX)
+      out.push(head.slice(m.index, end + 1));
+    open.lastIndex = end + 1;
+  }
+  return out;
+}
+
+/** sec P3 #1: the first <title>…</title> text, linear (the old lazy regex was retried from every '<title'). */
+export function titleText(head: string): string | undefined {
+  const open = /<title\b/i.exec(head);
+  if (!open) return undefined;
+  const gt = head.indexOf('>', open.index + 6);
+  if (gt < 0) return undefined;
+  const close = /<\/title\s*>/gi;
+  close.lastIndex = gt + 1;
+  const c = close.exec(head);
+  return c ? head.slice(gt + 1, c.index) : undefined;
 }
 
 /** Read the preview from an HTML head: <title> and meta og:/twitter:/description, nothing else. */
@@ -369,10 +437,11 @@ export function parsePreview(html: string, url: URL): LinkPreview | null {
     .replace(/<noscript\b[\s\S]*?(<\/noscript\s*>|$)/gi, ' ')
     .replace(/<!--[\s\S]*?(-->|$)/g, ' ');
   const meta = new Map<string, string>();
-  for (const tag of head.match(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi) ?? []) {
+  for (const tag of metaTags(head)) {
     const attrs = new Map<string, string>();
+    // sec P3 #1: a name starts only where no name character precedes (else every suffix of a long run is retried)
     for (const m of tag.matchAll(
-      /([a-zA-Z_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g,
+      /(?<![a-zA-Z_:-])([a-zA-Z_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g,
     ))
       attrs.set(m[1].toLowerCase(), m[2] ?? m[3] ?? m[4] ?? '');
     const key = (
@@ -383,7 +452,7 @@ export function parsePreview(html: string, url: URL): LinkPreview | null {
     const content = attrs.get('content');
     if (key && content !== undefined && !meta.has(key)) meta.set(key, content);
   }
-  const titleTag = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(head)?.[1];
+  const titleTag = titleText(head);
   const title = cleanText(
     meta.get('og:title') ?? meta.get('twitter:title') ?? titleTag,
     PREVIEW_TITLE_MAX,

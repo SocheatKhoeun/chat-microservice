@@ -12,6 +12,10 @@ import {
   RemoveReactionQueryDto,
 } from './messages.model';
 import { validateDto } from '../../common/utils/validate-dto.util';
+import {
+  RATE_DEFAULTS,
+  chatRateLimiter,
+} from '../../common/services/rate-limit/rate-limit';
 
 // P3a (messages-telegram, G's server order 2026-12-05): B9 several reactions per user (one row per emoji, the old
 // "replace" call unchanged for app 1.3.1) and B7 "delete for me" (a per-user hide left out of lists and counts).
@@ -124,8 +128,12 @@ function make() {
     },
     message_reactions,
     message_hides,
-    // sequential like a real batch transaction
-    $transaction: jest.fn(async (ops: Promise<unknown>[]) => {
+    // sec P3 #8: the row lock of an add
+    $queryRaw: jest.fn(async () => []),
+    // sequential like a real batch transaction; a callback gets this client (sec P3 #8)
+    $transaction: jest.fn(async (ops: any): Promise<unknown> => {
+      if (typeof ops === 'function')
+        return (ops as (c: unknown) => Promise<unknown>)(prisma);
       const out: unknown[] = [];
       for (const op of ops) out.push(await op);
       return out;
@@ -351,5 +359,31 @@ describe('B7 delete for me', () => {
     await t.svc.searchInConversation('me', 'c', { q: 'x' });
     expect(t.findMany.mock.calls[2][0].where).toMatchObject(notHiddenFor('me'));
     expect(notHiddenFor('me')).toEqual({ hides: { none: { user_id: 'me' } } });
+  });
+});
+
+describe('sec P3 #8 reactions: the cap under a lock, a rate limit', () => {
+  beforeEach(() => chatRateLimiter.reset());
+
+  it('an add counts and writes inside one transaction holding the message row lock', async () => {
+    const t = make();
+    await react(t.svc, '👍', true);
+    const lock = (t.prisma.$queryRaw as jest.Mock).mock.calls[0] as any[];
+    expect((lock[0] as string[]).join('?')).toMatch(
+      /SELECT id FROM messages WHERE id = \? FOR UPDATE/,
+    );
+    expect(lock[1]).toBe(1);
+    expect(t.prisma.$transaction).toHaveBeenCalledWith(expect.any(Function));
+  });
+
+  it('adds and removes spend the react budget; past it 429 and nothing changes', async () => {
+    const t = make();
+    for (let i = 0; i < RATE_DEFAULTS.react.limit - 1; i++)
+      chatRateLimiter.assert('react', 'me');
+    await react(t.svc, '👍', true);
+    expect((await codeOf(react(t.svc, '😂', true)))[0]).toBe(429);
+    expect(t.mine()).toEqual(['👍']);
+    await expect(t.svc.removeReaction('me', 'c', 'm1')).rejects.toThrow();
+    expect(t.mine()).toEqual(['👍']);
   });
 });

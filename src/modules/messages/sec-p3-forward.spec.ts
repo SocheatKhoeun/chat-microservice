@@ -41,7 +41,11 @@ const source = {
   updated_at: new Date(),
 };
 
-function make(target: 'direct' | 'group', blocked = false) {
+function make(
+  target: 'direct' | 'group',
+  blocked = false,
+  src: Record<string, unknown> = source,
+) {
   const create = jest.fn(async ({ data }: any) => ({
     ...source,
     id: 9,
@@ -52,6 +56,7 @@ function make(target: 'direct' | 'group', blocked = false) {
   const assertNotBlocked = jest.fn(async () => {
     if (blocked) throw new ForbiddenException('blocked');
   });
+  const linkPreviews = { attach: jest.fn(), refresh: jest.fn() };
   const conv = (hash: string, type: string) => ({
     id: hash === 'src' ? 7 : 8,
     hash,
@@ -63,7 +68,23 @@ function make(target: 'direct' | 'group', blocked = false) {
   });
   const svc = new MessagesService(
     {
-      messages: { create, findUnique: jest.fn(async () => source) },
+      messages: {
+        create,
+        findUnique: jest.fn(async () => src),
+        update: jest.fn(async ({ data }: { data: object }) => ({
+          ...src,
+          ...data,
+          link_preview: null,
+        })),
+      },
+      message_mentions: {
+        findMany: jest.fn(async () => []),
+        deleteMany: jest.fn(async () => ({ count: 0 })),
+        createMany: jest.fn(async () => ({ count: 0 })),
+      },
+      $transaction: jest.fn(async (ops: Promise<unknown>[]) =>
+        Promise.all(ops),
+      ),
     } as never,
     { getFileBaseUrl: jest.fn().mockResolvedValue('http://s3') } as never,
     {
@@ -79,10 +100,12 @@ function make(target: 'direct' | 'group', blocked = false) {
     } as never,
     { assertNotBlocked } as never,
     { send: jest.fn() } as never,
+    undefined,
+    linkPreviews as never,
   );
   const fwd = () =>
     svc.forwardMessage('me', 'src', 'm1', { target_conversation_hash: 'dst' });
-  return { svc, create, assertNotBlocked, fwd };
+  return { svc, create, assertNotBlocked, fwd, linkPreviews };
 }
 
 const status = async (p: Promise<unknown>) => {
@@ -129,5 +152,58 @@ describe('sec P3 #5 forward = a send (block rule + send budget)', () => {
     for (let i = 0; i < RATE_DEFAULTS.send.limit; i++)
       chatRateLimiter.assert('send', 'me');
     expect(await status(t.fwd())).toBe(429);
+  });
+});
+
+describe('sec P3 #4 the sender\'s "no preview" choice on forward and edit', () => {
+  const sealed = { payload: 'SEALED', payload_key: 'k1' };
+
+  it("a forward copies the source's sealed preview and fetches nothing", async () => {
+    const t = make('group', false, { ...source, link_preview: sealed });
+    await t.fwd();
+    expect(t.create.mock.calls[0][0].data.link_preview).toEqual({
+      create: sealed,
+    });
+    expect(t.linkPreviews.attach).not.toHaveBeenCalled();
+  });
+
+  it('a forward of a message with no preview has none (no fetch)', async () => {
+    const t = make('group', false, { ...source, link_preview: null });
+    await t.fwd();
+    expect(t.create.mock.calls[0][0].data.link_preview).toBeUndefined();
+    expect(t.linkPreviews.attach).not.toHaveBeenCalled();
+  });
+
+  const edit = async (
+    text: string,
+    preview: typeof sealed | null,
+    asked?: boolean,
+  ) => {
+    const t = make('group', false, {
+      ...source,
+      sender_id: 'me',
+      poll: null,
+      ...encryptMessageContent(text),
+      link_preview: preview,
+    });
+    await t.svc.editMessage('me', 'src', 'm1', {
+      content: 'new https://b.kh',
+      ...(asked === undefined ? {} : { link_preview: asked }),
+    });
+    return (t.linkPreviews.refresh.mock.calls[0] as unknown[])[2];
+  };
+
+  it('edit: a link sent with the preview off stays off', async () => {
+    expect(await edit('see https://a.kh', null)).toBe(false);
+  });
+  it('edit: a message that had a preview keeps getting one', async () => {
+    expect(await edit('see https://a.kh', sealed)).toBe(true);
+  });
+  it('edit: text with no link before (nothing was turned off): a preview', async () => {
+    expect(await edit('no link', null)).toBe(true);
+  });
+  it('edit: the edit can say yes or no itself', async () => {
+    expect(await edit('see https://a.kh', null, true)).toBe(true);
+    expect(await edit('see https://a.kh', sealed, false)).toBe(false);
   });
 });
