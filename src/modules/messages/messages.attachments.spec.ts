@@ -88,7 +88,7 @@ describe('MessagesService attachments (P0c)', () => {
       dto([{ file_url: p, file_type: attachment_type.image }]),
     );
     expect(create.mock.calls[0][0].data.attachments).toEqual({
-      create: [{ file_url: p, file_type: 'file', ...NO_META }],
+      create: [{ file_url: p, file_type: 'file', ...NO_META, file_name: null }],
     });
   });
 

@@ -38,6 +38,7 @@ export const WAVEFORM_B64_RE =
 
 import type { LinkPreview } from './link-preview.fetcher';
 import { PollDto, PollRow, pollView } from './polls.model';
+import { attachmentFileName } from './media-kinds';
 
 /** P3e B20: a link preview, as the server read it (plain text; never from a client). */
 export class LinkPreviewDto implements LinkPreview {
@@ -154,6 +155,16 @@ export class AttachmentInputDto {
   @IsString()
   @Matches(WAVEFORM_B64_RE)
   waveform?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "The file's name as the user picked it (shown to members). Folders, control and bidi characters are removed and the real extension is kept.",
+    maxLength: 1024,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1024)
+  file_name?: string;
 }
 
 /** The media fields an attachment row carries (P2). */
@@ -165,6 +176,7 @@ export type AttachmentMeta = {
   duration_ms: number | null;
   waveform: Uint8Array | null;
   thumb_url: string | null;
+  file_name: string | null;
 };
 
 export class MessageAttachmentDto implements Pick<
@@ -205,6 +217,12 @@ export class MessageAttachmentDto implements Pick<
   @ApiPropertyOptional({ type: String, nullable: true })
   thumb_url: string | null;
 
+  @ApiProperty({
+    description:
+      "The name to show: the sender's cleaned file name, else the last part of the stored path.",
+  })
+  file_name: string;
+
   constructor(
     attachment: Pick<message_attachments, 'id' | 'file_url' | 'file_type'> &
       Partial<AttachmentMeta>,
@@ -224,6 +242,10 @@ export class MessageAttachmentDto implements Pick<
     this.thumb_url = attachment.thumb_url
       ? baseUrl + attachment.thumb_url
       : null;
+    this.file_name = attachmentFileName(
+      attachment.file_url,
+      attachment.file_name,
+    );
   }
 }
 
