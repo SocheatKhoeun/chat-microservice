@@ -36,7 +36,32 @@ export const MEDIA_DURATION_MS_MAX = 6 * 60 * 60 * 1000;
 export const WAVEFORM_B64_RE =
   /^(?=.{4,88}$)(?!.{86}(?!==)..$)(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
+import type { LinkPreview } from './link-preview.fetcher';
 import { PollDto, PollRow, pollView } from './polls.model';
+
+/** P3e B20: a link preview, as the server read it (plain text; never from a client). */
+export class LinkPreviewDto implements LinkPreview {
+  @ApiProperty() url!: string;
+  @ApiProperty() site_name!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) title!: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true })
+  description!: string | null;
+}
+
+export function openLinkPreview(
+  row: { payload: string; payload_key: string | null } | null | undefined,
+): LinkPreview | null {
+  if (!row) return null;
+  try {
+    const text = decryptMessageContent({
+      message_conent: row.payload,
+      message_key: row.payload_key,
+    });
+    return text ? (JSON.parse(text) as LinkPreview) : null;
+  } catch {
+    return null;
+  }
+}
 
 /** P3b B2: the longest quote (UTF-16 code units). */
 export const QUOTE_MAX_LENGTH = 1024;
@@ -387,6 +412,14 @@ export class SendMessageDto {
   @IsOptional()
   @IsBoolean()
   silent?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'P3e: false sends it without a link preview. Absent: the server previews the first link (when enabled).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  link_preview?: boolean;
 }
 
 /** P3c B21: the latest a message can be scheduled (Telegram: one year). */
@@ -669,6 +702,8 @@ type MessageInput = Pick<
   Partial<Pick<messages, 'quote_offset' | 'quote_length' | 'is_silent'>> & {
     /** P3d */
     poll?: PollRow | null;
+    /** P3e */
+    link_preview?: { payload: string; payload_key: string | null } | null;
     replied_message?: RepliedMessageInput | null;
     attachments?: Pick<message_attachments, 'id' | 'file_url' | 'file_type'>[];
     reactions?: Pick<
@@ -830,6 +865,14 @@ export class MessageResponseDto implements Pick<
   })
   poll: PollDto | null;
 
+  @ApiPropertyOptional({
+    type: LinkPreviewDto,
+    nullable: true,
+    description:
+      'P3e: the server-fetched preview of the first link (plain text). It may arrive later as message:link_preview.',
+  })
+  link_preview: LinkPreviewDto | null;
+
   @ApiProperty({
     description:
       'Whether this message is pinned in its conversation. Distinct from pinning a *conversation* to the top of the inbox.',
@@ -885,6 +928,9 @@ export class MessageResponseDto implements Pick<
       ? new RepliedMessageDto(message.replied_message)
       : null;
     this.is_silent = message.is_silent === true;
+    this.link_preview = message.deleted_at
+      ? null
+      : openLinkPreview(message.link_preview);
     this.poll =
       message.poll && !message.deleted_at
         ? pollView(message.poll, {

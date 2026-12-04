@@ -426,6 +426,7 @@ export class ChatGateway
         topic_hash: dto.topic_hash,
         quote: dto.quote,
         silent: dto.silent,
+        link_preview: dto.link_preview,
       });
     });
   }

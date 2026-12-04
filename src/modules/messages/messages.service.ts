@@ -7,6 +7,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { AttachmentsService } from '../attachments/attachments.service';
+import { LinkPreviewService } from './link-preview.service';
 import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
 import { ChatEventsService } from '../../common/services/chat-events/chat-events.service';
@@ -139,6 +140,8 @@ export class MessagesService {
     private readonly mentionPush: MentionPushService = new MentionPushService(),
     /** C4: PDF previews are read from storage on send; absent in specs that do not need them */
     @Optional() private readonly attachments?: AttachmentsService,
+    /** P3e: link previews after a send or edit (CHAT_LINK_PREVIEW=on); absent in specs that do not need them */
+    @Optional() private readonly linkPreviews?: LinkPreviewService,
   ) {}
 
   async sendMessage(
@@ -198,6 +201,7 @@ export class MessagesService {
         deliveries: true,
         mentions: true,
         poll: POLL_INCLUDE,
+        link_preview: true,
       },
     });
 
@@ -209,6 +213,12 @@ export class MessagesService {
       response,
       currentUserId,
       mentionedUsers(mentions),
+    );
+    // P3e: the link preview comes after, as message:link_preview (the send never waits on another site)
+    void this.linkPreviews?.attach(
+      response,
+      conversation,
+      dto.link_preview !== false,
     );
 
     return response;
@@ -489,6 +499,7 @@ export class MessagesService {
         deliveries: true,
         mentions: true,
         poll: POLL_INCLUDE,
+        link_preview: true,
       },
       orderBy: { id: 'desc' },
       take: limit,
@@ -590,6 +601,7 @@ export class MessagesService {
             deliveries: true,
             mentions: true,
             poll: POLL_INCLUDE,
+            link_preview: true,
           },
           orderBy: { id: 'desc' },
         })
@@ -813,6 +825,7 @@ export class MessagesService {
         deliveries: true,
         mentions: true,
         poll: POLL_INCLUDE,
+        link_preview: true,
       },
     });
 
@@ -871,6 +884,7 @@ export class MessagesService {
         deliveries: true,
         mentions: true,
         poll: POLL_INCLUDE,
+        link_preview: true,
       },
       orderBy: { pinned_at: 'desc' },
       take: 100,
@@ -981,6 +995,7 @@ export class MessagesService {
           deliveries: true,
           mentions: true,
           poll: POLL_INCLUDE,
+          link_preview: true,
         },
       }),
     ]);
@@ -994,6 +1009,8 @@ export class MessagesService {
       currentUserId,
       mentionedUsers(added).filter((u) => !beforeUsers.has(u)),
     );
+    // P3e: the new text's preview replaces the old one (or the old one goes)
+    void this.linkPreviews?.refresh(response, conversation);
 
     return response;
   }
@@ -1112,12 +1129,14 @@ export class MessagesService {
         deliveries: true,
         mentions: true,
         poll: POLL_INCLUDE,
+        link_preview: true,
       },
     });
 
     const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new MessageResponseDto(created, baseUrl);
     this.broadcastToConversation(targetConversation, 'message:new', response);
+    void this.linkPreviews?.attach(response, targetConversation);
 
     return response;
   }
@@ -1133,6 +1152,7 @@ export class MessagesService {
         deliveries: true,
         mentions: true,
         poll: POLL_INCLUDE,
+        link_preview: true,
       },
     });
 
