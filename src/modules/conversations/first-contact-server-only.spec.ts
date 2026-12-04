@@ -169,11 +169,16 @@ function harness(flag: boolean) {
       })),
     },
   };
-  prisma.$transaction = jest.fn(async (fn: any) => fn(prisma));
+  // interactive (fn) or batch (array of started writes), as Prisma takes both
+  prisma.$transaction = jest.fn(async (arg: any) =>
+    Array.isArray(arg) ? Promise.all(arg) : arg(prisma),
+  );
   const svc = new ConversationsService(
     prisma,
-    { getS3PublicUrl: jest.fn(async () => 'https://s3'),
-      getFileBaseUrl: jest.fn(async () => 'https://s3') } as any,
+    {
+      getS3PublicUrl: jest.fn(async () => 'https://s3'),
+      getFileBaseUrl: jest.fn(async () => 'https://s3'),
+    } as any,
     {
       safeBroadcast: jest.fn((fn: () => void) => fn()),
       notifyUser: jest.fn(),

@@ -9,7 +9,10 @@ import { SettingService } from '../../core/services/setting/setting.service';
 import { ChatEventsService } from '../../common/services/chat-events/chat-events.service';
 import { generateHash } from '../../common/utils/generate-hash.util';
 import { directConversationKey } from '../../common/utils/conversation-key.util';
-import { isUniqueConstraintViolation } from '../../common/utils/prisma-error.util';
+import {
+  isUniqueConstraintViolation,
+  withTxRetry,
+} from '../../common/utils/prisma-error.util';
 import type {
   Prisma,
   conversation_members,
@@ -85,24 +88,22 @@ export class ConversationsService {
     // sec-oms-11b: a pending requester cannot "re-start" the conversation to slip a message in
     this.assertNotPendingRequester(directConversation, currentUserId);
 
-    const { conversation, message } = await this.prismaService.$transaction(
-      async (tx) => {
-        await tx.conversation_members.createMany({
+    // chat-direct-conv-tx-timeout: one batch transaction (members + the start message), no interactive
+    // transaction held open across round trips, so a busy database cannot run it past Prisma's 5 s timer
+    // (P2028 under the full smoke). The conversation row comes from the idempotent upsert above.
+    const conversation = directConversation;
+    const [, message] = await withTxRetry(() =>
+      this.prismaService.$transaction([
+        this.prismaService.conversation_members.createMany({
           data: [
-            { conversation_id: directConversation.id, user_id: currentUserId },
-            { conversation_id: directConversation.id, user_id: targetUserId },
+            { conversation_id: conversation.id, user_id: currentUserId },
+            { conversation_id: conversation.id, user_id: targetUserId },
           ],
           skipDuplicates: true,
-        });
-
-        const conversation = await tx.conversations.findUniqueOrThrow({
-          where: { id: directConversation.id },
-          include: { members: true },
-        });
-
+        }),
         // Every "start" always sends a message, so the other user has something to be
         // notified about — whether the conversation is brand new or already existed.
-        const message = await tx.messages.create({
+        this.prismaService.messages.create({
           data: {
             hash: generateHash(),
             conversation_id: conversation.id,
@@ -110,10 +111,8 @@ export class ConversationsService {
             type: message_type.text,
             ...encryptMessageContent(dto.message),
           },
-        });
-
-        return { conversation, message };
-      },
+        }),
+      ]),
     );
 
     const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
@@ -636,33 +635,41 @@ export class ConversationsService {
     );
     if (!hold) this.assertNotPendingRequester(directConversation, sender.id);
 
-    const { conversation, message } = await this.prismaService.$transaction(
-      async (tx) => {
-        await tx.conversation_members.createMany({
-          data: [
-            { conversation_id: directConversation.id, user_id: sender.id },
-            { conversation_id: directConversation.id, user_id: receiver.id },
-          ],
-          skipDuplicates: true,
-        });
-        const conversation = hold
-          ? await tx.conversations.update({
-              where: { id: directConversation.id },
-              data: { request_by: sender.id },
-            })
-          : directConversation;
-        const message = await tx.messages.create({
-          data: {
-            hash: generateHash(),
-            conversation_id: conversation.id,
-            sender_id: sender.id,
-            type: message_type.text,
-            ...encryptMessageContent(dto.message),
-          },
-        });
-        return { conversation, message };
-      },
-    );
+    // chat-direct-conv-tx-timeout: one batch transaction, as in startDirectConversation
+    const { conversation, message } = await withTxRetry(async () => {
+      const members = this.prismaService.conversation_members.createMany({
+        data: [
+          { conversation_id: directConversation.id, user_id: sender.id },
+          { conversation_id: directConversation.id, user_id: receiver.id },
+        ],
+        skipDuplicates: true,
+      });
+      const opener = this.prismaService.messages.create({
+        data: {
+          hash: generateHash(),
+          conversation_id: directConversation.id,
+          sender_id: sender.id,
+          type: message_type.text,
+          ...encryptMessageContent(dto.message),
+        },
+      });
+      if (!hold) {
+        const [, message] = await this.prismaService.$transaction([
+          members,
+          opener,
+        ]);
+        return { conversation: directConversation, message };
+      }
+      const [, conversation, message] = await this.prismaService.$transaction([
+        members,
+        this.prismaService.conversations.update({
+          where: { id: directConversation.id },
+          data: { request_by: sender.id },
+        }),
+        opener,
+      ]);
+      return { conversation, message };
+    });
 
     const baseUrl = await this.settingService.getFileBaseUrl(dto.sender_id);
     const response = new ConversationResponseDto(

@@ -103,9 +103,14 @@ function harness(convs: Conv[] = []) {
     },
     calls: { create: jest.fn(async () => writes.push('calls.create')) },
   };
-  prisma.$transaction = jest.fn(async (fn: any) => fn(prisma));
-  const setting: any = { getS3PublicUrl: jest.fn(async () => 'https://s3'),
-      getFileBaseUrl: jest.fn(async () => 'https://s3') };
+  // interactive (fn) or batch (array of started writes), as Prisma takes both
+  prisma.$transaction = jest.fn(async (arg: any) =>
+    Array.isArray(arg) ? Promise.all(arg) : arg(prisma),
+  );
+  const setting: any = {
+    getS3PublicUrl: jest.fn(async () => 'https://s3'),
+    getFileBaseUrl: jest.fn(async () => 'https://s3'),
+  };
   const events: any = {
     safeBroadcast: jest.fn((fn: () => void) => fn()),
     notifyUser: jest.fn(),
@@ -128,7 +133,13 @@ function harness(convs: Conv[] = []) {
     events,
     blocks,
   );
-  const calls = new CallsService(prisma, conversations, events, setting, blocks);
+  const calls = new CallsService(
+    prisma,
+    conversations,
+    events,
+    setting,
+    blocks,
+  );
   return { prisma, conversations, messages, calls, convs, writes, events };
 }
 const pending = (): Conv => ({
