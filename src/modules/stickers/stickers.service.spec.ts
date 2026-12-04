@@ -34,7 +34,18 @@ const pngFile = (seed = 7) => {
   ]);
 };
 
-const OMS = {
+type Pack = {
+  id: number;
+  hash: string;
+  scope: string;
+  org_id: string | null;
+  archived_at: Date | null;
+  cover_sticker_id: number | null;
+  name_km: string;
+  name_en: string;
+  sort: number;
+};
+const OMS: Pack = {
   id: 1,
   hash: 'packOms',
   scope: 'oms',
@@ -48,7 +59,7 @@ const OMS = {
 const ORG_A = { ...OMS, id: 2, hash: 'packA', scope: 'org', org_id: 'orgA' };
 const ORG_B = { ...OMS, id: 3, hash: 'packB', scope: 'org', org_id: 'orgB' };
 const PACKS = [OMS, ORG_A, ORG_B];
-const sticker = (id: number, pack: typeof OMS, extra: object = {}) => ({
+const sticker = (id: number, pack: Pack, extra: object = {}) => ({
   id,
   hash: `st${id}`,
   pack_id: pack.id,
@@ -240,7 +251,7 @@ describe('T3 stickers: who may use which pack', () => {
       sticker(1, ORG_A),
       sticker(2, OMS, { archived_at: new Date() }),
       sticker(3, OMS, { blocked_at: new Date() }),
-      sticker(4, { ...OMS, archived_at: new Date() } as any),
+      sticker(4, { ...OMS, archived_at: new Date() }),
       sticker(5, OMS),
     ];
     const { svc, messages } = make(list);
@@ -391,7 +402,7 @@ describe('T3 stickers: who manages which pack', () => {
     expect(out.url).toBe(
       'https://chat.test/api/v1/attachments/f/T/stickers/new.png',
     );
-    prisma.stickers.findFirst.mockResolvedValueOnce({ id: 1 });
+    prisma.stickers.findFirst.mockResolvedValueOnce({ id: 1 } as any);
     expect(
       await fail(
         svc.addSticker(
