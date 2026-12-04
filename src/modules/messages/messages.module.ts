@@ -12,6 +12,7 @@ import { ScheduledMessagesService } from './scheduled-messages.service';
 import { PollsService } from './polls.service';
 import { LinkPreviewService } from './link-preview.service';
 import { LinkPreviewController } from './link-preview.controller';
+import { MediaGalleryService } from './media-gallery.service';
 import { MentionPushService } from '../../common/services/mention-push/mention-push.service';
 import { AttachmentsService } from '../attachments/attachments.service';
 
@@ -31,6 +32,8 @@ import { AttachmentsService } from '../attachments/attachments.service';
     PollsService,
     // P3e: link previews (CHAT_LINK_PREVIEW=on)
     LinkPreviewService,
+    // P3f: shared media / files / voice / audio / links
+    MediaGalleryService,
     PrismaService,
     SettingService,
     OauthJwtGuard,
