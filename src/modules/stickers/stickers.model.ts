@@ -28,6 +28,7 @@ export const stickersEnabled = (
 /** Control and bidi characters and the BOM (never in a name or keyword). Zero-width space and ZWNJ stay: Khmer
  * typing uses them between words. */
 const UNSAFE =
+  // eslint-disable-next-line no-control-regex -- refusing control characters is the point
   /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
 
 /** One emoji (a ZWJ sequence or a flag counts as one), 1..16 UTF-16 units; no letters or digits. */
@@ -52,6 +53,7 @@ const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 const HASH = /^[A-Za-z0-9_-]{1,32}$/;
 const SAFE_TEXT =
+  // eslint-disable-next-line no-control-regex -- refusing control characters is the point
   /^[^\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]*$/;
 
 export class SendStickerDto {
