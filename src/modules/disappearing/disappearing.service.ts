@@ -17,13 +17,24 @@ import {
   isDisappearSeconds,
 } from '../../common/utils/disappearing';
 import { AttachmentsService } from '../attachments/attachments.service';
+import { isRetryableTxError } from '../../common/utils/prisma-error.util';
 
 /** Messages erased per batch, oldest expiry first. */
 export const SWEEP_BATCH = 200;
 /** One tick keeps taking full batches for at most this long. */
 export const SWEEP_BUDGET_MS = 2000;
-/** A message whose files could not be removed (storage down) is tried again this much later; its text is gone. */
+/**
+ * The lease: the erase transaction moves expires_at this far ahead, so no other instance takes the batch again while
+ * its files are removed (the live run with two instances deadlocked without it). Done = expires_at cleared; a crash or
+ * a storage error leaves the lease, so the batch is tried again after it. The text is gone either way.
+ */
 export const FILE_RETRY_MS = 10 * 60 * 1000;
+/**
+ * READ COMMITTED: no gap or next-key locks, so a range probe on the expires_at index never blocks another instance's
+ * writes to it (under REPEATABLE READ two instances deadlocked live). SKIP LOCKED still keeps their batches apart.
+ */
+const RC = { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
+
 /** Direct chats cleared per round of an org-off call. */
 export const ORG_OFF_ROUND = 500;
 
@@ -58,9 +69,9 @@ const notFound = () =>
  * T4 disappearing messages: the trusted client's timer and org-off routes, and the expiry job.
  *
  * The job (every instance runs it): SELECT ... FOR UPDATE SKIP LOCKED takes up to 200 due messages no other instance
- * holds, erases their content in that transaction, then removes their files and finally clears expires_at. A crash in
- * between leaves expires_at set, so the next tick redoes the batch: every step is idempotent. No conversation or member
- * row is locked, so sends never wait on it.
+ * holds, erases their content and puts a 10-minute lease on them in that transaction, then removes their files and
+ * finally clears expires_at. A crash in between leaves the lease, so a tick after it redoes the batch: every step is
+ * idempotent. No conversation or member row is locked, so sends never wait on it.
  */
 @Injectable()
 export class DisappearingService implements OnModuleInit, OnModuleDestroy {
@@ -245,7 +256,11 @@ export class DisappearingService implements OnModuleInit, OnModuleDestroy {
     try {
       const start = Date.now();
       for (;;) {
-        const r = await this.sweepOnce(new Date());
+        const r = await this.sweepOnce(new Date()).catch((e: unknown) => {
+          // a deadlock rolled the batch back whole; the next try takes it again
+          if (isRetryableTxError(e)) return this.sweepOnce(new Date());
+          throw e;
+        });
         total.picked += r.picked;
         total.erased += r.erased;
         total.files_removed += r.files_removed;
@@ -308,6 +323,7 @@ export class DisappearingService implements OnModuleInit, OnModuleDestroy {
           pinned_at: null,
           pinned_by: null,
           contact_user_id: null,
+          expires_at: new Date(now.getTime() + FILE_RETRY_MS),
         },
       });
       await tx.messages.updateMany({
@@ -330,7 +346,7 @@ export class DisappearingService implements OnModuleInit, OnModuleDestroy {
         data: { file_name: null, waveform: null },
       });
       return found;
-    });
+    }, RC);
     const result: SweepResult = {
       picked: picked.length,
       erased: picked.filter((m) => !m.erased_at).length,
@@ -394,21 +410,20 @@ export class DisappearingService implements OnModuleInit, OnModuleDestroy {
     const done = picked
       .filter((m) => !pathsOf(m).some((p) => failed.has(p)))
       .map((m) => m.id);
-    const retry = picked.filter((m) => !done.includes(m.id)).map((m) => m.id);
-    await this.prisma.$transaction([
-      this.prisma.message_attachments.updateMany({
-        where: { message_id: { in: done } },
-        data: { file_url: '', thumb_url: null },
-      }),
-      this.prisma.messages.updateMany({
-        where: { id: { in: done } },
-        data: { expires_at: null },
-      }),
-      this.prisma.messages.updateMany({
-        where: { id: { in: retry } },
-        data: { expires_at: new Date(now.getTime() + FILE_RETRY_MS) },
-      }),
-    ]);
+    // the rest keep their lease and come back after it
+    await this.prisma.$transaction(
+      [
+        this.prisma.message_attachments.updateMany({
+          where: { message_id: { in: done } },
+          data: { file_url: '', thumb_url: null },
+        }),
+        this.prisma.messages.updateMany({
+          where: { id: { in: done } },
+          data: { expires_at: null },
+        }),
+      ],
+      RC,
+    );
     return result;
   }
 }

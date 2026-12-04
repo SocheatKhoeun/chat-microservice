@@ -314,6 +314,8 @@ describe('T4 expiry job', () => {
       pinned_at: null,
       pinned_by: null,
       contact_user_id: null,
+      // the lease: no other instance takes them again while the files go
+      expires_at: new Date(NOW.getTime() + FILE_RETRY_MS),
     });
     expect(calls[1]).toEqual({
       where: { id: { in: [1, 2] }, deleted_at: null },
@@ -398,7 +400,7 @@ describe('T4 expiry job', () => {
     });
   });
 
-  it('storage down: the text is already gone; that message is tried again in 10 min, the others finish', async () => {
+  it('storage down: the text is already gone; that message keeps its 10-min lease, the others finish', async () => {
     const t = sweepSvc(
       [
         {
@@ -417,10 +419,8 @@ describe('T4 expiry job', () => {
       where: { id: { in: [2] } },
       data: { expires_at: null },
     });
-    expect(t.after.messages).toHaveBeenCalledWith({
-      where: { id: { in: [1] } },
-      data: { expires_at: new Date(NOW.getTime() + FILE_RETRY_MS) },
-    });
+    // message 1 keeps the lease set in the erase transaction (tried again in 10 min)
+    expect(t.after.messages).toHaveBeenCalledTimes(1);
   });
 
   it('a re-run on a batch erased before a crash is harmless: erased count 0, same writes', async () => {
