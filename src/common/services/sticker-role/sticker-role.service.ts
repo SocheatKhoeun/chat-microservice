@@ -129,8 +129,10 @@ export class StickerRoleService {
       const now = this.now();
       for (const [k, v] of this.cache)
         if (now - v.at >= STICKER_ROLE_TTL_MS) this.cache.delete(k);
-      while (this.cache.size >= STICKER_ROLE_CACHE_MAX)
-        this.cache.delete(this.cache.keys().next().value!);
+      for (const k of this.cache.keys()) {
+        if (this.cache.size < STICKER_ROLE_CACHE_MAX) break;
+        this.cache.delete(k);
+      }
     }
     this.cache.set(userId, { at: this.now(), role });
     return role;

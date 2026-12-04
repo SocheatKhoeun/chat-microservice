@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-explicit-any */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument */
 import { HttpException } from '@nestjs/common';
 import { chatRateLimiter } from '../../common/services/rate-limit/rate-limit';
 import type { StickerRole } from '../../common/services/sticker-role/sticker-role.service';

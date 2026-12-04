@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment */
 import { HttpException } from '@nestjs/common';
 import type { PrismaService } from '../../core/services/prisma/prisma.service';
 import type { SettingService } from '../../core/services/setting/setting.service';
