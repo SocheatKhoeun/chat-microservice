@@ -262,16 +262,7 @@ export class MessagesService {
       currentUserId,
     );
 
-    if (conversation.type === conversation_type.direct) {
-      const otherMember = conversation.members.find(
-        (member) => member.user_id !== currentUserId && !member.left_at,
-      );
-      if (otherMember)
-        await this.blocksService.assertNotBlocked(
-          currentUserId,
-          otherMember.user_id,
-        );
-    }
+    await this.assertDirectNotBlocked(conversation, currentUserId);
 
     const topic =
       dto.topic_hash && dto.topic_hash !== 'general'
@@ -1098,12 +1089,33 @@ export class MessagesService {
     });
   }
 
+  /** A direct chat with a user who blocked me (or whom I blocked) takes no new message: send, forward, schedule. */
+  private async assertDirectNotBlocked(
+    conversation: {
+      type: conversation_type | null;
+      members: { user_id: string; left_at: Date | null }[];
+    },
+    currentUserId: string,
+  ): Promise<void> {
+    if (conversation.type !== conversation_type.direct) return;
+    const otherMember = conversation.members.find(
+      (member) => member.user_id !== currentUserId && !member.left_at,
+    );
+    if (otherMember)
+      await this.blocksService.assertNotBlocked(
+        currentUserId,
+        otherMember.user_id,
+      );
+  }
+
   async forwardMessage(
     currentUserId: string,
     sourceConversationHash: string,
     messageHash: string,
     dto: ForwardMessageDto,
   ): Promise<MessageResponseDto> {
+    // sec P3 #5: a forward is a send: the same budget and the same block rule
+    chatRateLimiter.assert('send', currentUserId);
     const [sourceConversation, targetConversation] = await Promise.all([
       this.conversationsService.assertMembership(
         sourceConversationHash,
@@ -1119,6 +1131,7 @@ export class MessagesService {
       targetConversation,
       currentUserId,
     );
+    await this.assertDirectNotBlocked(targetConversation, currentUserId);
 
     const source = await this.getOwnedMessage(
       sourceConversation.id,

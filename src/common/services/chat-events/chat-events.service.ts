@@ -173,6 +173,17 @@ export class ChatEventsService {
   }
 
   /**
+   * sec P3 #2: a member who leaves or is removed stops hearing the conversation at once. Every socket of that user
+   * (on any instance, through the adapter) leaves the conversation room it joined; events to the user's own room
+   * (member:removed) still reach them.
+   */
+  leaveConversationRoom(conversationHash: string, userId: string): void {
+    this.server
+      ?.in(userRoom(userId))
+      .socketsLeave(conversationRoom(conversationHash));
+  }
+
+  /**
    * A broadcast failure must never fail an otherwise-successful request — the
    * write already happened; the socket push is best-effort. Shared by every
    * service that broadcasts after a REST/WS mutation, so failure handling
