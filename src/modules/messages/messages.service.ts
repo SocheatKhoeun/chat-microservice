@@ -61,6 +61,7 @@ import {
   decryptMessageContent,
   encryptMessageContent,
 } from '../../common/utils/message-crypto.util';
+// T3: every message read brings its sticker (STICKER_INCLUDE next to each poll include)
 import { STICKER_INCLUDE } from '../stickers/sticker-view';
 
 export type ResolvedAttachment = {
@@ -123,7 +124,6 @@ export const notHiddenFor = (userId: string) =>
   }) satisfies Prisma.messagesWhereInput;
 
 /** P3d: a message's poll with its vote count (everyone sees the count). */
-/** T3: every message read brings its sticker (STICKER_INCLUDE from stickers/sticker-view). */
 export const POLL_INCLUDE = {
   include: { _count: { select: { votes: true } } },
 } as const;
