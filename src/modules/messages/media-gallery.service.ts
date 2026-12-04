@@ -119,7 +119,7 @@ export class MediaGalleryService {
     older: Prisma.messagesWhereInput,
     requested?: number,
   ): Promise<MessageListResponseDto> {
-    chatRateLimiter.assert('search', currentUserId);
+    chatRateLimiter.assert('gallery', currentUserId);
     const limit = Math.min(requested ?? 20, SEARCH_LIMIT_MAX);
     const candidates = await this.prismaService.messages.findMany({
       where: {

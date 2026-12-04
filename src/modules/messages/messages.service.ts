@@ -581,11 +581,20 @@ export class MessagesService {
         AND: [
           scope,
           { OR: [{ topic_id: null }, { topic: { status: 1 } }] },
-          ...(fileKind ? [{ attachments: { some: fileKind } }] : []),
+          // a photo or file without a caption can still match by its file name: with a kind, only that kind;
+          // with no type ("All"), text or any attachment (G 2026-12-05, as Telegram); links match text only
+          fileKind
+            ? { attachments: { some: fileKind } }
+            : kind === 'links'
+              ? { message_conent: { not: null } }
+              : {
+                  OR: [
+                    { message_conent: { not: null } },
+                    { attachments: { some: {} } },
+                  ],
+                },
         ],
         deleted_at: null,
-        // a photo or file without a caption can still match by its file name
-        ...(fileKind ? {} : { message_conent: { not: null } }),
         ...notHiddenFor(currentUserId),
         ...(query.cursor ? { id: { lt: query.cursor } } : {}),
       },
@@ -595,7 +604,9 @@ export class MessagesService {
         message_key: true,
         attachments: fileKind
           ? { where: fileKind, select: { file_url: true, file_name: true } }
-          : false,
+          : kind === 'links'
+            ? false
+            : { select: { file_url: true, file_name: true } },
         link_preview: kind === 'links' ? { select: { id: true } } : false,
       },
       orderBy: { id: 'desc' },

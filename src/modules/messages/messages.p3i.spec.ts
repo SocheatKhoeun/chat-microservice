@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return, @typescript-eslint/require-await, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument */
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { MessagesService } from './messages.service';
+import { MessagesService, SEARCH_SCAN_MAX } from './messages.service';
 import { SearchMessagesQueryDto } from './messages.model';
 import { MEDIA_KIND_WHERE, attachmentFileName } from './media-kinds';
 import { MEDIA_KIND_WHERE as GALLERY_KINDS } from './media-gallery.service';
@@ -12,7 +12,7 @@ type Row = {
   id: number;
   message_conent: string | null;
   message_key: string | null;
-  attachments?: { file_url: string }[];
+  attachments?: { file_url: string; file_name?: string | null }[];
   link_preview?: { id: number } | null;
 };
 
@@ -78,15 +78,29 @@ const q = (
 beforeEach(() => chatRateLimiter.reset());
 
 describe('P3i A13 search type filter', () => {
-  it('no type: as before (text only, no attachment or preview read)', async () => {
-    const t = make([row(3, 'the report'), row(2, 'nothing')]);
+  it('no type ("All"): the text or any file name (a captionless file too), same scan bound, no preview read', async () => {
+    const t = make([
+      row(4, null, {
+        attachments: [
+          { file_url: 'chat/u1/x1.pdf', file_name: 'Q3 Report.pdf' },
+        ],
+      }),
+      row(3, 'the report', { attachments: [] }),
+      row(2, 'nothing', { attachments: [{ file_url: 'chat/u1/b.pdf' }] }),
+      row(1, null, { attachments: [{ file_url: 'report/u1/c.png' }] }),
+    ]);
     const r = await t.svc.searchInConversation('me', 'c', q());
     const args = t.scan.mock.calls[0][0];
-    expect(args.where.message_conent).toEqual({ not: null });
-    expect(args.where.AND).toHaveLength(2);
-    expect(args.select.attachments).toBe(false);
+    expect(args.where.message_conent).toBeUndefined();
+    expect(args.where.AND[2]).toEqual({
+      OR: [{ message_conent: { not: null } }, { attachments: { some: {} } }],
+    });
+    expect(args.select.attachments).toEqual({
+      select: { file_url: true, file_name: true },
+    });
+    expect(args.take).toBe(SEARCH_SCAN_MAX);
     expect(args.select.link_preview).toBe(false);
-    expect(r.data.map((m) => m.id)).toEqual([3]);
+    expect(r.data.map((m) => m.id)).toEqual([4, 3]);
   });
 
   it.each(['media', 'files', 'voice', 'audio'] as const)(
@@ -98,7 +112,6 @@ describe('P3i A13 search type filter', () => {
       expect(args.where.AND[2]).toEqual({
         attachments: { some: MEDIA_KIND_WHERE[type] },
       });
-      expect(args.where.message_conent).toBeUndefined();
       expect(args.select.attachments).toEqual({
         where: MEDIA_KIND_WHERE[type],
         select: { file_url: true, file_name: true },
@@ -131,8 +144,8 @@ describe('P3i A13 search type filter', () => {
     ]);
     const r = await t.svc.searchInConversation('me', 'c', q({ type: 'links' }));
     const args = t.scan.mock.calls[0][0];
-    expect(args.where.message_conent).toEqual({ not: null });
-    expect(args.where.AND).toHaveLength(2);
+    expect(args.where.AND[2]).toEqual({ message_conent: { not: null } });
+    expect(args.select.attachments).toBe(false);
     expect(args.select.link_preview).toEqual({ select: { id: true } });
     expect(r.data.map((m) => m.id)).toEqual([4, 2]);
   });

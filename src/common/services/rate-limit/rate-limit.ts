@@ -13,7 +13,10 @@ import { HttpException, HttpStatus } from '@nestjs/common';
  */
 export const RATE_DEFAULTS = {
   send: { limit: 20, windowS: 10 },
-  search: { limit: 20, windowS: 60 },
+  // each call decrypts at most SEARCH_SCAN_MAX rows; 40 lets a user switch the type chips while typing (G 2026-12-05)
+  search: { limit: 40, windowS: 60 },
+  // the shared-media Links tab (decrypts to find links): its own budget, so browsing tabs never blocks a search
+  gallery: { limit: 40, windowS: 60 },
   invite: { limit: 10, windowS: 60 },
   // P2 Saved/Drafts writes (a draft is saved while typing, debounced by the client)
   personal: { limit: 60, windowS: 60 },
@@ -39,6 +42,8 @@ export const RATE_LIMITED_MESSAGE: Record<RateAction, string> = {
   send: 'You are sending messages too fast. Please wait a moment!||អ្នកផ្ញើសារលឿនពេក។ សូមរង់ចាំបន្តិច!',
   search:
     'Too many searches. Please wait a moment!||ស្វែងរកច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
+  gallery:
+    'Too many media pages loaded. Please wait a moment!||ផ្ទុកឯកសារមេឌៀច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
   personal:
     'Too many changes. Please wait a moment!||ផ្លាស់ប្ដូរច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
   invite:

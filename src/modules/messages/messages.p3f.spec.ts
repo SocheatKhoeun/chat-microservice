@@ -273,11 +273,13 @@ describe('P3f C15 shared media: links', () => {
     expect(second.next_cursor).toBeNull();
   });
 
-  it('shares the search rate limit (each links call decrypts); other tabs do not spend it', async () => {
+  it('links spends its own gallery budget (each call decrypts), never the search one; other tabs spend none', async () => {
     const t = make();
-    for (let i = 0; i < RATE_DEFAULTS.search.limit + 5; i++)
+    for (let i = 0; i < RATE_DEFAULTS.gallery.limit + 5; i++)
       await t.svc.list('me', 'c', q({ type: 'media' }));
     for (let i = 0; i < RATE_DEFAULTS.search.limit; i++)
+      chatRateLimiter.assert('search', 'me');
+    for (let i = 0; i < RATE_DEFAULTS.gallery.limit; i++)
       await t.svc.list('me', 'c', q({ type: 'links' }));
     expect(await status(t.svc.list('me', 'c', q({ type: 'links' })))).toBe(429);
     // another user is not affected
