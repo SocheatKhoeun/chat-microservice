@@ -101,7 +101,7 @@ describe('P3i A13 search type filter', () => {
       expect(args.where.message_conent).toBeUndefined();
       expect(args.select.attachments).toEqual({
         where: MEDIA_KIND_WHERE[type],
-        select: { file_url: true },
+        select: { file_url: true, file_name: true },
       });
       expect(args.where.hides).toEqual({ none: { user_id: 'me' } });
     },

@@ -50,7 +50,12 @@ import {
   UnreadMentionListDto,
   quoteIn,
 } from './messages.model';
-import { LINK_RE, MEDIA_KIND_WHERE, attachmentFileName } from './media-kinds';
+import {
+  LINK_RE,
+  MEDIA_KIND_WHERE,
+  attachmentFileName,
+  displayFileName,
+} from './media-kinds';
 import {
   decryptMessageContent,
   encryptMessageContent,
@@ -67,6 +72,8 @@ export type ResolvedAttachment = {
   waveform: Uint8Array<ArrayBuffer> | null;
   /** C4: the server-made preview of a PDF (from storage, never from the client) */
   thumb_url?: string | null;
+  /** the cleaned display name (displayFileName); null = derive it from the path */
+  file_name?: string | null;
 };
 
 /**
@@ -370,6 +377,7 @@ export class MessagesService {
         file_url: r.fileUrl,
         file_type: r.fileType,
         ...meta,
+        file_name: displayFileName(a.file_name, r.fileUrl),
         ...(thumb
           ? {
               thumb_url: thumb.thumb_url,
@@ -594,7 +602,7 @@ export class MessagesService {
         message_conent: true,
         message_key: true,
         attachments: fileKind
-          ? { where: fileKind, select: { file_url: true } }
+          ? { where: fileKind, select: { file_url: true, file_name: true } }
           : false,
         link_preview: kind === 'links' ? { select: { id: true } } : false,
       },
@@ -608,7 +616,9 @@ export class MessagesService {
       let hit =
         text.toLowerCase().includes(term) ||
         (message.attachments ?? []).some((a) =>
-          attachmentFileName(a.file_url).toLowerCase().includes(term),
+          attachmentFileName(a.file_url, a.file_name)
+            .toLowerCase()
+            .includes(term),
         );
       if (hit && kind === 'links')
         hit = !!message.link_preview || LINK_RE.test(text);
@@ -1152,6 +1162,7 @@ export class MessagesService {
                 duration_ms: a.duration_ms,
                 waveform: a.waveform,
                 thumb_url: a.thumb_url,
+                file_name: a.file_name,
               })),
             }
           : undefined,

@@ -316,6 +316,9 @@ model message_attachments {
   duration_ms Int?
   waveform    Bytes?  @db.VarBinary(64)
   thumb_url   String? @db.VarChar(255)
+  /// The file's display name (a cleaned hint from the sender's client; the storage path is random). Null = derive
+  /// it from file_url (older rows).
+  file_name   String? @db.VarChar(255)
 
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
