@@ -323,6 +323,8 @@ export class DisappearingService implements OnModuleInit, OnModuleDestroy {
           pinned_at: null,
           pinned_by: null,
           contact_user_id: null,
+          // T3: the sticker reference goes (the stickers row and its file stay: other messages may use them)
+          sticker_id: null,
           expires_at: new Date(now.getTime() + FILE_RETRY_MS),
         },
       });

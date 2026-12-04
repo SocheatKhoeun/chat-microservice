@@ -28,6 +28,11 @@ import type {
 } from '../../../generated/prisma/client';
 import { attachment_type, message_type } from '../../../generated/prisma/enums';
 import { decryptMessageContent } from '../../common/utils/message-crypto.util';
+import {
+  StickerDto,
+  type StickerRow,
+  stickerView,
+} from '../stickers/sticker-view';
 
 export const MEDIA_SIZE_MAX = 25 * 1024 * 1024;
 export const MEDIA_PX_MAX = 20_000;
@@ -753,6 +758,8 @@ type MessageInput = Pick<
     poll?: PollRow | null;
     /** P3e */
     link_preview?: { payload: string; payload_key: string | null } | null;
+    /** T3 */
+    sticker?: StickerRow | null;
     replied_message?: RepliedMessageInput | null;
     attachments?: Pick<message_attachments, 'id' | 'file_url' | 'file_type'>[];
     reactions?: Pick<
@@ -956,6 +963,14 @@ export class MessageResponseDto implements Pick<
   contact: ContactRefDto | null;
 
   @ApiProperty({
+    type: StickerDto,
+    nullable: true,
+    description:
+      'T3: a sticker message (its content is the sticker emoji, the fallback for older apps). url null = taken down: show the emoji.',
+  })
+  sticker: StickerDto | null;
+
+  @ApiProperty({
     description:
       'Whether this message is pinned in its conversation. Distinct from pinning a *conversation* to the top of the inbox.',
   })
@@ -1025,6 +1040,9 @@ export class MessageResponseDto implements Pick<
       message.contact_user_id && !message.deleted_at
         ? { user_id: message.contact_user_id }
         : null;
+    this.sticker = message.deleted_at
+      ? null
+      : stickerView(message.sticker, baseUrl);
     this.poll =
       message.poll && !message.deleted_at
         ? pollView(message.poll, {

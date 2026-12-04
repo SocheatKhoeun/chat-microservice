@@ -299,7 +299,7 @@ describe('T4 expiry job', () => {
     expect(JSON.stringify(values[1])).toContain(String(SWEEP_BATCH));
   });
 
-  it('erases text + key, pin, contact; deletes preview, poll, reactions, mentions, saves; keeps the row and attachment metadata', async () => {
+  it('erases text + key, pin, contact, sticker; deletes preview, poll, reactions, mentions, saves; keeps the row and attachment metadata', async () => {
     const t = sweepSvc([
       { id: 1, hash: 'm1', erased_at: null, files: [] },
       { id: 2, hash: 'm2', erased_at: null, files: [] },
@@ -314,6 +314,8 @@ describe('T4 expiry job', () => {
       pinned_at: null,
       pinned_by: null,
       contact_user_id: null,
+      // T3: the sticker reference goes (the stickers row and its file stay: other messages may use them)
+      sticker_id: null,
       // the lease: no other instance takes them again while the files go
       expires_at: new Date(NOW.getTime() + FILE_RETRY_MS),
     });

@@ -62,6 +62,7 @@ import {
   encryptMessageContent,
 } from '../../common/utils/message-crypto.util';
 import { expiryFor, forwardExpiry } from '../../common/utils/disappearing';
+import { STICKER_INCLUDE } from '../stickers/sticker-view';
 
 export type ResolvedAttachment = {
   file_url: string;
@@ -123,6 +124,7 @@ export const notHiddenFor = (userId: string) =>
   }) satisfies Prisma.messagesWhereInput;
 
 /** P3d: a message's poll with its vote count (everyone sees the count). */
+/** T3: every message read brings its sticker (STICKER_INCLUDE from stickers/sticker-view). */
 export const POLL_INCLUDE = {
   include: { _count: { select: { votes: true } } },
 } as const;
@@ -139,6 +141,8 @@ export type SendOptions = {
   poll?: Omit<Prisma.message_pollsCreateWithoutMessageInput, 'votes'>;
   /** P3j B25: a shared officer contact (set only by the trusted client route) */
   contactUserId?: string;
+  /** T3: a sticker message (StickersService checked the sticker; the content is its emoji) */
+  stickerId?: number;
 };
 
 @Injectable()
@@ -195,6 +199,7 @@ export class MessagesService {
         expires_at: expiryFor(conversation),
         ...(opts.poll ? { poll: { create: opts.poll } } : {}),
         ...(opts.contactUserId ? { contact_user_id: opts.contactUserId } : {}),
+        ...(opts.stickerId ? { sticker_id: opts.stickerId } : {}),
         topic_id: topic?.id ?? null,
         attachments: attachments.length ? { create: attachments } : undefined,
         mentions: mentions.length
@@ -216,6 +221,7 @@ export class MessagesService {
         deliveries: true,
         mentions: true,
         poll: POLL_INCLUDE,
+        sticker: STICKER_INCLUDE,
         link_preview: true,
       },
     });
@@ -308,7 +314,7 @@ export class MessagesService {
           dto.quote.length,
         )
       : null;
-    if (dto.quote && !quote)
+    if (dto.quote && (!quote || repliedMessage?.sticker_id))
       throw new BadRequestException({
         statusCode: 400,
         code: 'QUOTE_INVALID',
@@ -514,6 +520,7 @@ export class MessagesService {
         deliveries: true,
         mentions: true,
         poll: POLL_INCLUDE,
+        sticker: STICKER_INCLUDE,
         link_preview: true,
       },
       orderBy: { id: 'desc' },
@@ -652,6 +659,7 @@ export class MessagesService {
             deliveries: true,
             mentions: true,
             poll: POLL_INCLUDE,
+            sticker: STICKER_INCLUDE,
             link_preview: true,
           },
           orderBy: { id: 'desc' },
@@ -880,6 +888,7 @@ export class MessagesService {
         deliveries: true,
         mentions: true,
         poll: POLL_INCLUDE,
+        sticker: STICKER_INCLUDE,
         link_preview: true,
       },
     });
@@ -939,6 +948,7 @@ export class MessagesService {
         deliveries: true,
         mentions: true,
         poll: POLL_INCLUDE,
+        sticker: STICKER_INCLUDE,
         link_preview: true,
       },
       orderBy: { pinned_at: 'desc' },
@@ -978,6 +988,13 @@ export class MessagesService {
       throw new BadRequestException(
         'Cannot edit a deleted message!||មិនអាចកែសម្រួលសារដែលបានលុបទេ!',
       );
+    // T3: a sticker's text is its emoji fallback
+    if (message.sticker_id)
+      throw new BadRequestException({
+        statusCode: 400,
+        code: 'STICKER_NOT_EDITABLE',
+        message: 'A sticker cannot be edited!||មិនអាចកែសម្រួលស្ទីគ័របានទេ!',
+      });
     // P3d: a poll's text is its fallback; changing it would no longer match the poll
     if (message.poll)
       throw new BadRequestException({
@@ -1050,6 +1067,7 @@ export class MessagesService {
           deliveries: true,
           mentions: true,
           poll: POLL_INCLUDE,
+          sticker: STICKER_INCLUDE,
           link_preview: true,
         },
       }),
@@ -1189,6 +1207,8 @@ export class MessagesService {
         expires_at: forwardExpiry(source.expires_at, targetConversation),
         // P3j: a forwarded contact stays a contact (each viewer's card is still checked by OMS)
         contact_user_id: source.contact_user_id,
+        // T3: a forwarded sticker points at the same sticker (members of the new chat may then open its image)
+        sticker_id: source.sticker_id,
         // sec P3 #4: the copy shows what the source shows (its sealed preview copied, no new fetch; none = none)
         link_preview: source.link_preview
           ? {
@@ -1224,6 +1244,7 @@ export class MessagesService {
         deliveries: true,
         mentions: true,
         poll: POLL_INCLUDE,
+        sticker: STICKER_INCLUDE,
         link_preview: true,
       },
     });
@@ -1246,6 +1267,7 @@ export class MessagesService {
         deliveries: true,
         mentions: true,
         poll: POLL_INCLUDE,
+        sticker: STICKER_INCLUDE,
         link_preview: true,
       },
     });

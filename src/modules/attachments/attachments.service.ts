@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Optional,
   NotFoundException,
   InternalServerErrorException,
   Logger,
@@ -8,7 +9,7 @@ import {
   UnprocessableEntityException,
   UnsupportedMediaTypeException,
 } from '@nestjs/common';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { Client as MinioClient } from 'minio';
 import { PrismaService } from '../../core/services/prisma/prisma.service';
@@ -73,6 +74,10 @@ import {
   THUMB_MIME,
 } from './pdf-thumb';
 import { thumbBase, thumbPathFor } from './thumb-path';
+import { StickerRoleService } from '../../common/services/sticker-role/sticker-role.service';
+
+/** T3: the storage folder of sticker images (served only through the viewer-ticket route, never the bucket URL). */
+export const STICKER_FOLDER = '/stickers/';
 
 /** C4: the thumbnail's size rides in its object metadata (read back on send). */
 const META_THUMB_W = 'chat-w';
@@ -102,6 +107,8 @@ export class AttachmentsService {
   constructor(
     private readonly settingService: SettingService,
     private readonly prisma: PrismaService,
+    /** T3: who may open a sticker of an organization's pack (absent = OMS packs and stickers in own chats only) */
+    @Optional() private readonly stickerRoles?: StickerRoleService,
   ) {}
 
   /**
@@ -278,6 +285,84 @@ export class AttachmentsService {
     });
   }
 
+  /**
+   * T3: stores a checked sticker image (StickersService has already read it and removed its metadata). The same
+   * virus scan as every upload (fail closed) and the same sealing; a random path in the stickers folder.
+   */
+  async storeSticker(
+    bytes: Buffer,
+    mime: string,
+    ext: string,
+    uploaderId: string,
+  ): Promise<string> {
+    await this.scan(bytes, uploaderId, mime);
+    await this.initS3();
+    let exists: boolean;
+    try {
+      exists = await this.s3Client.bucketExists(this.bucketName);
+    } catch {
+      throw notConfigured(
+        'STORAGE_UNAVAILABLE',
+        'Error accessing S3 bucket!||កំហុសក្នុងការចូលប្រើ S3 bucket!',
+      );
+    }
+    if (!exists)
+      throw notConfigured(
+        'STORAGE_BUCKET_MISSING',
+        'The file storage bucket does not exist!||មិនមាន bucket សម្រាប់ផ្ទុកឯកសារទេ!',
+      );
+    const path = `${STICKER_FOLDER}${randomBytes(18).toString('base64url')}.${ext}`;
+    try {
+      await this.store(path, bytes, mime, 'inline');
+    } catch (error) {
+      this.fileLog.warn(
+        JSON.stringify({
+          event: 'chat.sticker.store_failed',
+          error: (error instanceof Error ? error.name : 'error').slice(0, 40),
+        }),
+      );
+      throw new InternalServerErrorException(
+        'Failed to upload file!||បរាជ័យក្នុងការផ្ទុកឡើងឯកសារ!',
+      );
+    }
+    return path;
+  }
+
+  /**
+   * T3: may this viewer open this sticker image? Never when it is taken down (blocked). An OMS pack: any chat user.
+   * An organization's pack: a user of that organization (the api says which), or a member of a conversation where the
+   * sticker was sent (a forwarded sticker still shows). Anything else is the same 404 as a file that does not exist,
+   * so another organization's pack cannot be found by guessing.
+   */
+  private async mayOpenSticker(
+    viewerId: string,
+    path: string,
+  ): Promise<boolean> {
+    const sticker = await this.prisma.stickers.findFirst({
+      where: { file_path: path },
+      select: {
+        id: true,
+        blocked_at: true,
+        pack: { select: { scope: true, org_id: true } },
+      },
+    });
+    if (!sticker || sticker.blocked_at) return false;
+    if (sticker.pack.scope === 'oms') return true;
+    const role = await this.stickerRoles?.get(viewerId);
+    if (role?.org_id && role.org_id === sticker.pack.org_id) return true;
+    const sent = await this.prisma.messages.findFirst({
+      where: {
+        sticker_id: sticker.id,
+        deleted_at: null,
+        conversation: {
+          members: { some: { user_id: viewerId, left_at: null } },
+        },
+      },
+      select: { id: true },
+    });
+    return !!sent;
+  }
+
   /** One object into the bucket: sealed when this host encrypts files (P1d), else as it is. */
   private async store(
     path: string,
@@ -399,6 +484,9 @@ export class AttachmentsService {
   }
 
   async mayOpen(viewerId: string, servedPath: string): Promise<boolean> {
+    // T3: a sticker follows its pack's rules only (never an upload proof or an attachment row)
+    if (servedPath.startsWith(STICKER_FOLDER))
+      return this.mayOpenSticker(viewerId, servedPath);
     // C4: a thumbnail opens exactly when its file does
     const path = thumbBase(servedPath) ?? servedPath;
     const own = verifyUploadPath(
