@@ -1080,6 +1080,14 @@ export class ConversationsService {
         });
     });
 
+    // sec P3 #2: out of the room before anything else is broadcast there
+    this.chatEventsService.safeBroadcast(() =>
+      this.chatEventsService.leaveConversationRoom(
+        conversationHash,
+        targetUserId,
+      ),
+    );
+
     this.chatEventsService.safeBroadcast(() =>
       this.chatEventsService.broadcastToConversation(
         conversationHash,
