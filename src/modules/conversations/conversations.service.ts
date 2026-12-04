@@ -46,6 +46,7 @@ type ConversationWithMembers = Prisma.conversationsGetPayload<{
   include: { members: { include: { user: true } } };
 }>;
 import { encryptMessageContent } from '../../common/utils/message-crypto.util';
+import { chatTimer, expiryFor } from '../../common/utils/disappearing';
 import { chatRateLimiter } from '../../common/services/rate-limit/rate-limit';
 
 /** Unread for this user: a message from someone else they have not read (not hidden, not in a deleted topic),
@@ -61,6 +62,7 @@ export const unreadMembership = (userId: string) =>
               sender_id: { not: userId },
               reads: { none: { user_id: userId } },
               hides: { none: { user_id: userId } },
+              erased_at: null,
               // skip messages in a deleted topic
               OR: [{ topic_id: null }, { topic: { status: 1 } }],
             },
@@ -146,6 +148,8 @@ export class ConversationsService {
           sender_id: currentUserId,
           type: message_type.text,
           ...encryptMessageContent(dto.message),
+          // T4: "start" into an existing direct chat with a timer is a timed message too
+          expires_at: expiryFor(conversation),
         },
       }),
     );
@@ -377,6 +381,8 @@ export class ConversationsService {
                 OR: [{ topic_id: null }, { topic: { status: 1 } }],
                 // P3a B7: the last message I did not hide
                 hides: { none: { user_id: currentUserId } },
+                // T4: nor one that expired
+                erased_at: null,
               },
               orderBy: { id: 'desc' },
               take: 1,
@@ -432,6 +438,7 @@ export class ConversationsService {
           unread_mention_count: mentionCounts.get(conversation.id) ?? 0,
           is_mentions_muted: membership.is_mentions_muted,
           is_marked_unread: membership.marked_unread_at !== null,
+          disappear_after_s: chatTimer(conversation),
           request_by: conversation.request_by,
           current_user_id: currentUserId,
         },
@@ -465,6 +472,7 @@ export class ConversationsService {
         sender_id: { not: currentUserId },
         reads: { none: { user_id: currentUserId } },
         hides: { none: { user_id: currentUserId } },
+        erased_at: null,
         // skip messages in a deleted topic
         OR: [{ topic_id: null }, { topic: { status: 1 } }],
       },
@@ -736,6 +744,7 @@ export class ConversationsService {
           sender_id: sender.id,
           type: message_type.text,
           ...encryptMessageContent(dto.message),
+          expires_at: expiryFor(directConversation),
         },
       });
       if (!hold)

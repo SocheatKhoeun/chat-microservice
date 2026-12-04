@@ -454,6 +454,35 @@ export class AttachmentsService {
    * chat-avatar-members-mayopen: also the photo of a conversation the viewer is an active member of (avatar_url holds
    * the uploader's signed path; before, only the uploader could open the group photo).
    */
+  /**
+   * T4: remove stored objects (an expired message's files and previews). The wrapped file key rides in the object's
+   * metadata, so removing the object shreds its key too. S3 delete is idempotent: a missing object is removed.
+   * Answers which paths are gone; a storage error (or no storage configured) leaves a path for the next try.
+   */
+  async removeStored(
+    paths: string[],
+  ): Promise<{ removed: string[]; failed: string[] }> {
+    const removed: string[] = [];
+    const failed: string[] = [];
+    if (!paths.length) return { removed, failed };
+    try {
+      await this.initS3();
+    } catch {
+      return { removed, failed: [...paths] };
+    }
+    for (const path of paths) {
+      try {
+        await this.s3Client.removeObject(this.bucketName, path);
+        removed.push(path);
+      } catch (e) {
+        const code = (e as { code?: string })?.code;
+        if (code === 'NoSuchKey' || code === 'NotFound') removed.push(path);
+        else failed.push(path);
+      }
+    }
+    return { removed, failed };
+  }
+
   async mayOpen(viewerId: string, servedPath: string): Promise<boolean> {
     // T3: a sticker follows its pack's rules only (never an upload proof or an attachment row)
     if (servedPath.startsWith(STICKER_FOLDER))

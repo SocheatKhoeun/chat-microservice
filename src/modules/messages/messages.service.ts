@@ -61,6 +61,7 @@ import {
   decryptMessageContent,
   encryptMessageContent,
 } from '../../common/utils/message-crypto.util';
+import { expiryFor, forwardExpiry } from '../../common/utils/disappearing';
 // T3: every message read brings its sticker (STICKER_INCLUDE next to each poll include)
 import { STICKER_INCLUDE } from '../stickers/sticker-view';
 
@@ -194,6 +195,8 @@ export class MessagesService {
           ? { quote_offset: quote.offset, quote_length: quote.length }
           : {}),
         ...(dto.silent === true ? { is_silent: true } : {}),
+        // T4: stamped by the chat's timer when it is actually sent (a scheduled message too, at its send time)
+        expires_at: expiryFor(conversation),
         ...(opts.poll ? { poll: { create: opts.poll } } : {}),
         ...(opts.contactUserId ? { contact_user_id: opts.contactUserId } : {}),
         ...(opts.stickerId ? { sticker_id: opts.stickerId } : {}),
@@ -505,6 +508,8 @@ export class MessagesService {
         ...topicWhere,
         conversation_id: conversation.id,
         ...notHiddenFor(currentUserId),
+        // T4: an expired (erased) message is gone from the history, not a "deleted" placeholder
+        erased_at: null,
         ...(query.cursor ? { id: { lt: query.cursor } } : {}),
       },
       include: {
@@ -1198,6 +1203,8 @@ export class MessagesService {
         message_conent: source.message_conent,
         message_key: source.message_key,
         original_sender_id: originalSenderId,
+        // T4: a copy never outlives its original, nor the target chat's timer
+        expires_at: forwardExpiry(source.expires_at, targetConversation),
         // P3j: a forwarded contact stays a contact (each viewer's card is still checked by OMS)
         contact_user_id: source.contact_user_id,
         // T3: a forwarded sticker points at the same sticker (members of the new chat may then open its image)

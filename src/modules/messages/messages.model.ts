@@ -746,7 +746,12 @@ type MessageInput = Pick<
   Partial<
     Pick<
       messages,
-      'quote_offset' | 'quote_length' | 'is_silent' | 'contact_user_id'
+      | 'quote_offset'
+      | 'quote_length'
+      | 'is_silent'
+      | 'contact_user_id'
+      | 'expires_at'
+      | 'erased_at'
     >
   > & {
     /** P3d */
@@ -1008,6 +1013,14 @@ export class MessageResponseDto implements Pick<
   @ApiProperty({ description: 'When this message was sent.' })
   created_at: Date;
 
+  @ApiPropertyOptional({
+    description:
+      'T4: when this message disappears (the chat had a timer when it was sent); null = never. Hide it at that time; the server erases it soon after and sends message:expired.',
+    type: Date,
+    nullable: true,
+  })
+  expires_at: Date | null;
+
   constructor(message: MessageInput, baseUrl: string) {
     this.id = message.id;
     this.hash = message.hash;
@@ -1045,9 +1058,12 @@ export class MessageResponseDto implements Pick<
     );
     this.edited_at = message.edited_at;
     this.deleted_at = message.deleted_at;
-    this.attachments = (message.attachments ?? []).map(
-      (attachment) => new MessageAttachmentDto(attachment, baseUrl),
-    );
+    // T4: an expired message keeps its attachment rows as metadata only; nothing of them is shown
+    this.attachments = message.erased_at
+      ? []
+      : (message.attachments ?? []).map(
+          (attachment) => new MessageAttachmentDto(attachment, baseUrl),
+        );
     this.reactions = (message.reactions ?? []).map(
       (reaction) => new MessageReactionDto(reaction),
     );
@@ -1067,6 +1083,7 @@ export class MessageResponseDto implements Pick<
     this.original_sender_id = message.original_sender_id;
     this.topic_id = message.topic_id;
     this.created_at = message.created_at;
+    this.expires_at = message.expires_at ?? null;
   }
 }
 
