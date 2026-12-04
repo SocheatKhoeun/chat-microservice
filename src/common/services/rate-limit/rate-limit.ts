@@ -27,6 +27,8 @@ export const RATE_DEFAULTS = {
   gif_media: { limit: 600, windowS: 60 },
   // P3e link preview lookups from the composer (a miss costs a fetch of another site)
   link_preview: { limit: 30, windowS: 60 },
+  // P3h clear history / delete chat (each hides every message of the chat for one or two people)
+  clear: { limit: 10, windowS: 60 },
 } as const;
 
 export type RateAction = keyof typeof RATE_DEFAULTS;
@@ -48,6 +50,8 @@ export const RATE_LIMITED_MESSAGE: Record<RateAction, string> = {
     'Too many GIFs loaded. Please wait a moment!||ផ្ទុក GIF ច្រើនពេក។ សូមរង់ចាំបន្តិច!',
   link_preview:
     'Too many link previews. Please wait a moment!||មើលតំណជាមុនច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
+  clear:
+    'Too many chats cleared. Please wait a moment!||សម្អាតការជជែកច្រើនដងពេក។ សូមរង់ចាំបន្តិច!',
 };
 
 const positiveInt = (raw: string | undefined, fallback: number): number => {

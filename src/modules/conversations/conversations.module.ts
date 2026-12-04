@@ -9,12 +9,20 @@ import { ConversationRequestsController } from './conversation-requests.controll
 import { BlocksModule } from '../blocks/blocks.module';
 import { ConversationsController } from './conversations.controller';
 import { ConversationsService } from './conversations.service';
+import { ConversationClearService } from './conversation-clear.service';
+import { ConversationClearController } from './conversation-clear.controller';
 
 @Module({
   imports: [JwtModule.register({}), ChatEventsModule, BlocksModule],
-  controllers: [ConversationsController, ConversationRequestsController],
+  controllers: [
+    ConversationsController,
+    ConversationRequestsController,
+    // P3h E3: clear history / delete chat
+    ConversationClearController,
+  ],
   providers: [
     ConversationsService,
+    ConversationClearService,
     PrismaService,
     SettingService,
     OauthJwtGuard,
