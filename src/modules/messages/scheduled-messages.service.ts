@@ -169,20 +169,6 @@ export class ScheduledMessagesService implements OnModuleInit, OnModuleDestroy {
       conversationHash,
       dto,
     );
-    const queued = await this.prismaService.scheduled_messages.count({
-      where: {
-        sender_id: userId,
-        conversation_id: prepared.conversation.id,
-      },
-    });
-    if (queued >= SCHEDULED_PER_CONVERSATION_MAX)
-      throw new BadRequestException({
-        statusCode: 400,
-        code: 'SCHEDULE_LIMIT',
-        message:
-          'At most 100 scheduled messages per conversation!||យ៉ាងច្រើន ១០០ សារកំណត់ពេលក្នុងមួយការសន្ទនា!',
-      });
-
     const payload: ScheduledPayload = {
       content: dto.content,
       type: dto.type,
@@ -205,17 +191,35 @@ export class ScheduledMessagesService implements OnModuleInit, OnModuleDestroy {
       })),
     };
     const sealed = encryptMessageContent(JSON.stringify(payload));
-    const row = await this.prismaService.scheduled_messages.create({
-      data: {
-        hash: generateHash(),
-        conversation_id: prepared.conversation.id,
-        sender_id: userId,
-        payload: sealed.message_conent!,
-        payload_key: sealed.message_key,
-        is_silent: dto.silent === true,
-        send_at: sendAt,
-      },
-      include: withConversation,
+    // the 100 cap is per sender per conversation: count and insert under the sender's own membership row lock,
+    // so parallel requests queue behind each other instead of all seeing 99 (sec P3 low; no other member waits)
+    const row = await this.prismaService.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM conversation_members WHERE conversation_id = ${prepared.conversation.id} AND user_id = ${userId} FOR UPDATE`;
+      const queued = await tx.scheduled_messages.count({
+        where: {
+          sender_id: userId,
+          conversation_id: prepared.conversation.id,
+        },
+      });
+      if (queued >= SCHEDULED_PER_CONVERSATION_MAX)
+        throw new BadRequestException({
+          statusCode: 400,
+          code: 'SCHEDULE_LIMIT',
+          message:
+            'At most 100 scheduled messages per conversation!||យ៉ាងច្រើន ១០០ សារកំណត់ពេលក្នុងមួយការសន្ទនា!',
+        });
+      return tx.scheduled_messages.create({
+        data: {
+          hash: generateHash(),
+          conversation_id: prepared.conversation.id,
+          sender_id: userId,
+          payload: sealed.message_conent!,
+          payload_key: sealed.message_key,
+          is_silent: dto.silent === true,
+          send_at: sendAt,
+        },
+        include: withConversation,
+      });
     });
     const out = this.toDto(
       row,

@@ -143,7 +143,8 @@ function make(over: { member?: boolean } = {}) {
       mentions: [],
     };
   });
-  const prisma = {
+  const prisma: any = {
+    $queryRaw: jest.fn(async () => [{ id: 1 }]),
     scheduled_messages: sched,
     messages: {
       create,
@@ -153,6 +154,7 @@ function make(over: { member?: boolean } = {}) {
     },
     message_attachments: { findFirst: jest.fn(async () => null) },
   };
+  prisma.$transaction = jest.fn(async (fn: any) => fn(prisma));
   const conversations = {
     assertNotPendingRequester: jest.fn(),
     assertMembership: jest.fn(async () => {
@@ -198,7 +200,17 @@ function make(over: { member?: boolean } = {}) {
     events as never,
     msgs,
   );
-  return { svc, msgs, sched, create, events, push, conversations, posted };
+  return {
+    svc,
+    msgs,
+    sched,
+    create,
+    events,
+    push,
+    conversations,
+    posted,
+    prisma,
+  };
 }
 const code = async (p: Promise<unknown>) => {
   const e = (await p.catch((x: unknown) => x)) as HttpException;
@@ -571,5 +583,34 @@ describe('sec P3 #4 scheduled: the "no preview" choice waits with the message', 
     await queue(t, { content: 'see https://b.kh' });
     await t.svc.tick(new Date(NOW.getTime() + 61_000));
     expect(spy.mock.calls.map((c) => c[2].link_preview)).toEqual([false, true]);
+  });
+});
+
+describe('sec P3 low: the 100 cap is counted under a lock', () => {
+  it("locks the sender's own membership row, then counts and inserts in that transaction", async () => {
+    const t = make();
+    await queue(t);
+    const lock = (t.prisma.$queryRaw as jest.Mock).mock.calls[0] as any[];
+    expect((lock[0] as string[]).join('?')).toBe(
+      'SELECT id FROM conversation_members WHERE conversation_id = ? AND user_id = ? FOR UPDATE',
+    );
+    expect(lock.slice(1)).toEqual([7, 'me']);
+    expect(t.prisma.$transaction).toHaveBeenCalledWith(expect.any(Function));
+    const order = [
+      (t.prisma.$queryRaw as jest.Mock).mock.invocationCallOrder[0],
+      t.sched.count.mock.invocationCallOrder[0],
+      t.sched.create.mock.invocationCallOrder[0],
+    ];
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it('at the cap: nothing written, nothing told', async () => {
+    const t = make();
+    for (let i = 0; i < SCHEDULED_PER_CONVERSATION_MAX; i++)
+      t.sched.rows.push({ id: 2000 + i, sender_id: 'me', conversation_id: 7 });
+    expect(await code(queue(t))).toEqual([400, 'SCHEDULE_LIMIT']);
+    expect(t.sched.create).not.toHaveBeenCalled();
+    expect(t.events.notifyUsers).not.toHaveBeenCalled();
+    expect(t.sched.rows).toHaveLength(SCHEDULED_PER_CONVERSATION_MAX);
   });
 });
