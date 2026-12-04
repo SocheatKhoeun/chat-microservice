@@ -47,6 +47,28 @@ type ConversationWithMembers = Prisma.conversationsGetPayload<{
 import { encryptMessageContent } from '../../common/utils/message-crypto.util';
 import { chatRateLimiter } from '../../common/services/rate-limit/rate-limit';
 
+/** Unread for this user: a message from someone else they have not read (not hidden, not in a deleted topic),
+ * or P3g A8: marked unread by hand. A conversation_members filter. */
+export const unreadMembership = (userId: string) =>
+  ({
+    OR: [
+      { marked_unread_at: { not: null } },
+      {
+        conversation: {
+          messages: {
+            some: {
+              sender_id: { not: userId },
+              reads: { none: { user_id: userId } },
+              hides: { none: { user_id: userId } },
+              // skip messages in a deleted topic
+              OR: [{ topic_id: null }, { topic: { status: 1 } }],
+            },
+          },
+        },
+      },
+    ],
+  }) satisfies Prisma.conversation_membersWhereInput;
+
 @Injectable()
 export class ConversationsService {
   constructor(
@@ -166,7 +188,11 @@ export class ConversationsService {
               {
                 is_archived: archived,
                 is_pinned: false,
-                conversation: { messages: { some: unreadMessage } },
+                // P3g A8: a chat marked unread by hand sits with the unread ones
+                OR: [
+                  { marked_unread_at: { not: null } },
+                  { conversation: { messages: { some: unreadMessage } } },
+                ],
               },
               newestFirst,
             ),
@@ -175,6 +201,7 @@ export class ConversationsService {
           {
             is_archived: archived,
             is_pinned: false,
+            marked_unread_at: null,
             conversation: { messages: { none: unreadMessage } },
             ...(query.cursor ? { conversation_id: { lt: query.cursor } } : {}),
           },
@@ -205,16 +232,7 @@ export class ConversationsService {
       {
         is_archived: archived,
         ...(query.cursor ? { conversation_id: { lt: query.cursor } } : {}),
-        conversation: {
-          messages: {
-            some: {
-              sender_id: { not: currentUserId },
-              reads: { none: { user_id: currentUserId } },
-              hides: { none: { user_id: currentUserId } },
-              OR: [{ topic_id: null }, { topic: { status: 1 } }],
-            },
-          },
-        },
+        ...unreadMembership(currentUserId),
       },
       [{ is_pinned: 'desc' }, { conversation_id: 'desc' }],
       limit,
@@ -308,17 +326,7 @@ export class ConversationsService {
         ...where,
         user_id: currentUserId,
         left_at: null,
-        conversation: {
-          messages: {
-            some: {
-              sender_id: { not: currentUserId },
-              reads: { none: { user_id: currentUserId } },
-              hides: { none: { user_id: currentUserId } },
-              // skip messages in a deleted topic
-              OR: [{ topic_id: null }, { topic: { status: 1 } }],
-            },
-          },
-        },
+        ...unreadMembership(currentUserId),
       },
     });
   }
@@ -395,6 +403,7 @@ export class ConversationsService {
           unread_count: unreadCounts.get(conversation.id) ?? 0,
           unread_mention_count: mentionCounts.get(conversation.id) ?? 0,
           is_mentions_muted: membership.is_mentions_muted,
+          is_marked_unread: membership.marked_unread_at !== null,
           request_by: conversation.request_by,
           current_user_id: currentUserId,
         },
@@ -404,12 +413,23 @@ export class ConversationsService {
   }
 
   // Count unread messages in each of the given conversations for the current user.
+  // P3g A8: a chat marked unread by hand is in the map too (0 when no message is unread), so
+  // `has(id)` = "counts as unread" for badges, folder order and "read all".
   async unreadCountsByConversation(
     currentUserId: string,
     conversationIds: number[],
   ): Promise<Map<number, number>> {
     if (conversationIds.length === 0) return new Map();
 
+    const marked = await this.prismaService.conversation_members.findMany({
+      where: {
+        user_id: currentUserId,
+        left_at: null,
+        conversation_id: { in: conversationIds },
+        marked_unread_at: { not: null },
+      },
+      select: { conversation_id: true },
+    });
     const grouped = await this.prismaService.messages.groupBy({
       by: ['conversation_id'],
       where: {
@@ -423,9 +443,12 @@ export class ConversationsService {
       _count: { _all: true },
     });
 
-    return new Map(
+    const counts = new Map(
       grouped.map((row) => [row.conversation_id, row._count._all]),
     );
+    for (const m of marked)
+      if (!counts.has(m.conversation_id)) counts.set(m.conversation_id, 0);
+    return counts;
   }
 
   /** Pb1: unread messages that mention the user, per conversation (deleted messages and deleted topics skipped). */
@@ -483,10 +506,44 @@ export class ConversationsService {
               pinned_at: dto.is_pinned ? new Date() : null,
             }
           : {}),
+        ...(dto.is_marked_unread !== undefined
+          ? {
+              marked_unread_at: dto.is_marked_unread
+                ? (member.marked_unread_at ?? new Date())
+                : null,
+            }
+          : {}),
       },
     });
 
     return this.notifySettingsUpdated(currentUserId, conversationHash, updated);
+  }
+
+  /** P3g A8: reading the chat ends "mark as unread"; the user's other devices hear it. No-op when not marked. */
+  async clearMarkedUnread(
+    currentUserId: string,
+    conversation: {
+      hash: string;
+      members: Pick<
+        conversation_members,
+        'id' | 'user_id' | 'left_at' | 'marked_unread_at'
+      >[];
+    },
+  ): Promise<void> {
+    const member = conversation.members.find(
+      (m) => m.user_id === currentUserId && !m.left_at,
+    );
+    if (!member?.marked_unread_at) return;
+    const { count } = await this.prismaService.conversation_members.updateMany({
+      where: { id: member.id, marked_unread_at: { not: null } },
+      data: { marked_unread_at: null },
+    });
+    if (!count) return;
+    const updated = await this.prismaService.conversation_members.findUnique({
+      where: { id: member.id },
+    });
+    if (updated)
+      this.notifySettingsUpdated(currentUserId, conversation.hash, updated);
   }
 
   // Pin a conversation in "All chats". Already pinned: nothing changes.
@@ -551,7 +608,10 @@ export class ConversationsService {
     member: Pick<
       conversation_members,
       'is_muted' | 'is_archived' | 'is_pinned' | 'pinned_at'
-    > & { is_mentions_muted?: boolean },
+    > & {
+      is_mentions_muted?: boolean;
+      marked_unread_at?: Date | null;
+    },
   ): ConversationSettingsDto {
     const response = new ConversationSettingsDto({
       conversation_hash: conversationHash,
@@ -560,6 +620,7 @@ export class ConversationsService {
       is_pinned: member.is_pinned,
       pinned_at: member.pinned_at,
       is_mentions_muted: member.is_mentions_muted,
+      is_marked_unread: !!member.marked_unread_at,
     });
 
     this.chatEventsService.safeBroadcast(() =>
