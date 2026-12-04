@@ -35,6 +35,33 @@ export const MEDIA_DURATION_MS_MAX = 6 * 60 * 60 * 1000;
 export const WAVEFORM_B64_RE =
   /^(?=.{4,88}$)(?!.{86}(?!==)..$)(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
+/** P3b B2: the longest quote (UTF-16 code units). */
+export const QUOTE_MAX_LENGTH = 1024;
+
+const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+
+/**
+ * P3b B2: the quote range if it lies inside this text and cuts no surrogate pair in half; otherwise null. Used on
+ * send (refuse) and on read (a later edit or delete of the replied message just drops the quote).
+ */
+export function quoteIn(
+  text: string | null | undefined,
+  offset: number | null | undefined,
+  length: number | null | undefined,
+): { offset: number; length: number } | null {
+  if (typeof text !== 'string' || offset == null || length == null) return null;
+  if (!Number.isInteger(offset) || !Number.isInteger(length)) return null;
+  if (offset < 0 || length < 1 || length > QUOTE_MAX_LENGTH) return null;
+  const end = offset + length;
+  if (end > text.length) return null;
+  if (
+    isLow(text.charCodeAt(offset)) ||
+    (end < text.length && isLow(text.charCodeAt(end)))
+  )
+    return null;
+  return { offset, length };
+}
+
 export class AttachmentInputDto {
   @ApiProperty({
     description:
@@ -260,6 +287,26 @@ export class MentionInputDto {
   length!: number;
 }
 
+/** P3b B2: quote a part of the replied message's text (UTF-16 code units, like mentions). */
+export class QuoteInputDto {
+  @ApiProperty({
+    description:
+      "Where the quote starts in the replied message's text (UTF-16 code units).",
+  })
+  @IsInt()
+  @Min(0)
+  @Max(5000)
+  offset!: number;
+
+  @ApiProperty({
+    description: 'How long the quote is, in UTF-16 code units (1 to 1024).',
+  })
+  @IsInt()
+  @Min(1)
+  @Max(QUOTE_MAX_LENGTH)
+  length!: number;
+}
+
 export class SendMessageDto {
   @ApiPropertyOptional({
     description: 'The message content. Can be empty if there are attachments.',
@@ -319,6 +366,16 @@ export class SendMessageDto {
   @ValidateNested({ each: true })
   @Type(() => MentionInputDto)
   mentions?: MentionInputDto[];
+
+  @ApiPropertyOptional({
+    description:
+      "P3b: quote part of the replied message's text (needs replied_message_hash; the range must lie inside that text).",
+    type: QuoteInputDto,
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => QuoteInputDto)
+  quote?: QuoteInputDto;
 }
 
 export class ReactToMessageDto {
@@ -393,6 +450,14 @@ export class ForwardMessageDto {
   @IsString()
   @IsNotEmpty()
   target_conversation_hash!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'P3b: true sends it as your own message, without "forwarded from" (Telegram\'s hide sender name). Absent or false: as before.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  hide_sender?: boolean;
 }
 
 export class ListMessagesQueryDto {
@@ -536,17 +601,21 @@ type MessageInput = Pick<
   | 'original_sender_id'
   | 'topic_id'
   | 'created_at'
-> & {
-  replied_message?: RepliedMessageInput | null;
-  attachments?: Pick<message_attachments, 'id' | 'file_url' | 'file_type'>[];
-  reactions?: Pick<message_reactions, 'user_id' | 'reaction' | 'created_at'>[];
-  reads?: Pick<message_reads, 'user_id' | 'read_at'>[];
-  deliveries?: Pick<message_deliveries, 'user_id' | 'delivered_at'>[];
-  mentions?: Pick<
-    message_mentions,
-    'mentioned_user_id' | 'text_offset' | 'text_length'
-  >[];
-};
+> &
+  Partial<Pick<messages, 'quote_offset' | 'quote_length'>> & {
+    replied_message?: RepliedMessageInput | null;
+    attachments?: Pick<message_attachments, 'id' | 'file_url' | 'file_type'>[];
+    reactions?: Pick<
+      message_reactions,
+      'user_id' | 'reaction' | 'created_at'
+    >[];
+    reads?: Pick<message_reads, 'user_id' | 'read_at'>[];
+    deliveries?: Pick<message_deliveries, 'user_id' | 'delivered_at'>[];
+    mentions?: Pick<
+      message_mentions,
+      'mentioned_user_id' | 'text_offset' | 'text_length'
+    >[];
+  };
 
 export class MessageMentionDto {
   @ApiProperty({ description: 'The mentioned user.' })
@@ -673,6 +742,14 @@ export class MessageResponseDto implements Pick<
   })
   mentions: MessageMentionDto[];
 
+  @ApiPropertyOptional({
+    description:
+      'P3b: the part of replied_message.content this reply quotes; null when none, or when that text no longer holds the range (edited or deleted).',
+    type: QuoteInputDto,
+    nullable: true,
+  })
+  quote: { offset: number; length: number } | null;
+
   @ApiProperty({
     description:
       'Whether this message is pinned in its conversation. Distinct from pinning a *conversation* to the top of the inbox.',
@@ -727,6 +804,11 @@ export class MessageResponseDto implements Pick<
     this.replied_message = message.replied_message
       ? new RepliedMessageDto(message.replied_message)
       : null;
+    this.quote = quoteIn(
+      this.replied_message?.content,
+      message.quote_offset,
+      message.quote_length,
+    );
     this.edited_at = message.edited_at;
     this.deleted_at = message.deleted_at;
     this.attachments = (message.attachments ?? []).map(

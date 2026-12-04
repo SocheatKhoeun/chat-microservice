@@ -161,6 +161,10 @@ model messages {
 
   original_sender_id String? @db.VarChar(255)
 
+  /// P3a-b B2: the part of the replied message this reply quotes (UTF-16 offset/length into its text); null = none
+  quote_offset Int?
+  quote_length Int?
+
   // Topic in a group; null = General (no topic)
   topic_id Int?
 

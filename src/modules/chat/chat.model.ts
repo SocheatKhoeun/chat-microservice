@@ -19,7 +19,7 @@ import {
   MaxJsonBytes,
 } from '../../common/validators/max-json-bytes.validator';
 import { call_type, message_type } from '../../../generated/prisma/enums';
-import { AttachmentInputDto } from '../messages/messages.model';
+import { AttachmentInputDto, QuoteInputDto } from '../messages/messages.model';
 
 export class JoinConversationDto {
   @IsString()
@@ -76,6 +76,12 @@ export class WsSendMessageDto {
   @IsString()
   @IsNotEmpty()
   topic_hash?: string;
+
+  // P3b: quote part of the replied message (needs replied_message_hash)
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => QuoteInputDto)
+  quote?: QuoteInputDto;
 }
 
 export class CallInviteDto {

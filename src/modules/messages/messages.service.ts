@@ -47,6 +47,7 @@ import {
   SendMessageDto,
   UnreadMentionDto,
   UnreadMentionListDto,
+  quoteIn,
 } from './messages.model';
 import {
   decryptMessageContent,
@@ -187,6 +188,24 @@ export class MessagesService {
         'You can only reply to a message in the same topic!||អ្នកអាចឆ្លើយតបតែសារក្នុងប្រធានបទដូចគ្នាប៉ុណ្ណោះ!',
       );
 
+    // P3b B2: a quote is a range of the replied message's current text
+    const quote = dto.quote
+      ? quoteIn(
+          repliedMessage && !repliedMessage.deleted_at
+            ? decryptMessageContent(repliedMessage)
+            : null,
+          dto.quote.offset,
+          dto.quote.length,
+        )
+      : null;
+    if (dto.quote && !quote)
+      throw new BadRequestException({
+        statusCode: 400,
+        code: 'QUOTE_INVALID',
+        message:
+          'The quote must be a part of the replied message text!||សម្រង់ត្រូវតែជាផ្នែកមួយនៃអត្ថបទសារដែលឆ្លើយតប!',
+      });
+
     const attachments = await this.resolveAttachments(
       currentUserId,
       dto.attachments,
@@ -206,6 +225,9 @@ export class MessagesService {
         type: dto.type ?? message_type.text,
         ...encryptMessageContent(dto.content),
         replied_message_id: repliedMessage?.id,
+        ...(quote
+          ? { quote_offset: quote.offset, quote_length: quote.length }
+          : {}),
         topic_id: topic?.id ?? null,
         attachments: attachments.length ? { create: attachments } : undefined,
         mentions: mentions.length
@@ -975,7 +997,11 @@ export class MessagesService {
 
     // Always credit the original sender, even when forwarding a message
     // that was itself forwarded — this way forwards never chain.
-    const originalSenderId = source.original_sender_id ?? source.sender_id;
+    // P3b B4: hide_sender sends a copy as the forwarder's own message (no "forwarded from").
+    const originalSenderId =
+      dto.hide_sender === true
+        ? null
+        : (source.original_sender_id ?? source.sender_id);
 
     const created = await this.prismaService.messages.create({
       data: {
