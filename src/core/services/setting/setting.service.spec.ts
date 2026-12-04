@@ -171,6 +171,11 @@ describe('SettingService', () => {
       { key: 'turn_secret', value: secret },
       { key: 'turn_urls', value: 'turn:turn.example.com:3478' },
     ];
+    type UpdateArg = {
+      where: { key: string; value: string };
+      data: { value: string };
+    };
+    const updated = (i = 0) => (updateMany.mock.calls as [UpdateArg][])[i][0];
     const noLeak = () =>
       expect(logs.join('\n')).not.toContain(SECRET.slice(0, 12));
 
@@ -237,7 +242,7 @@ describe('SettingService', () => {
       findMany.mockResolvedValue(rows(SECRET));
       expect((await service.getTurnSettings()).secret).toBe(SECRET);
       expect(updateMany).toHaveBeenCalledTimes(1);
-      const arg = updateMany.mock.calls[0][0];
+      const arg = updated();
       expect(arg.where).toEqual({ key: 'turn_secret', value: SECRET });
       expect(isSealedTurnSecret(arg.data.value)).toBe(true);
       expect(openTurnSecret(arg.data.value, k)).toBe(SECRET);
@@ -270,9 +275,7 @@ describe('SettingService', () => {
       findUnique.mockResolvedValueOnce({ key: 'turn_secret', value: SECRET });
       await service.onApplicationBootstrap();
       expect(updateMany).toHaveBeenCalledTimes(1);
-      expect(openTurnSecret(updateMany.mock.calls[0][0].data.value, k)).toBe(
-        SECRET,
-      );
+      expect(openTurnSecret(updated().data.value, k)).toBe(SECRET);
       findUnique.mockResolvedValueOnce({
         key: 'turn_secret',
         value: sealTurnSecret(SECRET, k),
