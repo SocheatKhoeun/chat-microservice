@@ -8,6 +8,7 @@ import { ConversationsModule } from '../conversations/conversations.module';
 import { BlocksModule } from '../blocks/blocks.module';
 import { MessagesController } from './messages.controller';
 import { MessagesService } from './messages.service';
+import { ScheduledMessagesService } from './scheduled-messages.service';
 import { MentionPushService } from '../../common/services/mention-push/mention-push.service';
 import { AttachmentsService } from '../attachments/attachments.service';
 
@@ -21,6 +22,8 @@ import { AttachmentsService } from '../attachments/attachments.service';
   controllers: [MessagesController],
   providers: [
     MessagesService,
+    // P3c: scheduled send (queue + timer)
+    ScheduledMessagesService,
     PrismaService,
     SettingService,
     OauthJwtGuard,

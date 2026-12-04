@@ -16,6 +16,7 @@ import {
   MinLength,
   Min,
   ValidateNested,
+  IsISO8601,
 } from 'class-validator';
 import type {
   message_attachments,
@@ -376,6 +377,67 @@ export class SendMessageDto {
   @ValidateNested()
   @Type(() => QuoteInputDto)
   quote?: QuoteInputDto;
+
+  @ApiPropertyOptional({
+    description:
+      'P3c: true sends it silently: members get it without a sound and no mobile push (also for mentions).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  silent?: boolean;
+}
+
+/** P3c B21: the latest a message can be scheduled (Telegram: one year). */
+export const SCHEDULE_MAX_AHEAD_MS = 366 * 24 * 3600 * 1000;
+/** P3c B21: the earliest (closer than this, send it now). */
+export const SCHEDULE_MIN_AHEAD_MS = 10 * 1000;
+/** P3c B21: queued messages one user may have in one conversation (Telegram: 100). */
+export const SCHEDULED_PER_CONVERSATION_MAX = 100;
+
+export class ScheduleMessageDto extends SendMessageDto {
+  @ApiProperty({
+    description:
+      'P3c: when to send it (ISO 8601 with a zone, e.g. 2026-12-24T08:00:00+07:00): at least 10 s and at most a year ahead.',
+  })
+  @IsISO8601({ strict: true, strictSeparator: true })
+  @Matches(/(Z|[+-]\d{2}:\d{2})$/, {
+    message: 'send_at needs a time zone (Z or +07:00)',
+  })
+  send_at!: string;
+}
+
+/** P3c: a message waiting to be sent, as its sender sees it (no one else can). */
+export class ScheduledMessageDto {
+  @ApiProperty() hash!: string;
+  @ApiProperty() conversation_hash!: string;
+  @ApiProperty() send_at!: Date;
+  @ApiProperty({
+    description:
+      'pending (waits), sending (the timer has it), failed (could not be sent: see error_code; delete it or send again)',
+  })
+  status!: string;
+  @ApiPropertyOptional({ type: String, nullable: true })
+  error_code!: string | null;
+  @ApiProperty() is_silent!: boolean;
+  @ApiProperty({ enum: message_type }) type!: message_type;
+  @ApiPropertyOptional({ type: String, nullable: true })
+  content!: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true })
+  replied_message_hash!: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true })
+  topic_hash!: string | null;
+  @ApiPropertyOptional({ type: QuoteInputDto, nullable: true })
+  quote!: { offset: number; length: number } | null;
+  @ApiProperty({ type: [MentionInputDto] })
+  mentions!: MentionInputDto[];
+  @ApiProperty({ type: [MessageAttachmentDto] })
+  attachments!: MessageAttachmentDto[];
+  @ApiProperty() created_at!: Date;
+}
+
+export class ScheduledMessageListDto {
+  @ApiProperty({ type: [ScheduledMessageDto] })
+  data!: ScheduledMessageDto[];
 }
 
 export class ReactToMessageDto {
@@ -602,7 +664,7 @@ type MessageInput = Pick<
   | 'topic_id'
   | 'created_at'
 > &
-  Partial<Pick<messages, 'quote_offset' | 'quote_length'>> & {
+  Partial<Pick<messages, 'quote_offset' | 'quote_length' | 'is_silent'>> & {
     replied_message?: RepliedMessageInput | null;
     attachments?: Pick<message_attachments, 'id' | 'file_url' | 'file_type'>[];
     reactions?: Pick<
@@ -752,6 +814,12 @@ export class MessageResponseDto implements Pick<
 
   @ApiProperty({
     description:
+      'P3c: sent silently (show it without a sound; no push was sent).',
+  })
+  is_silent: boolean;
+
+  @ApiProperty({
+    description:
       'Whether this message is pinned in its conversation. Distinct from pinning a *conversation* to the top of the inbox.',
   })
   is_pinned: boolean;
@@ -804,6 +872,7 @@ export class MessageResponseDto implements Pick<
     this.replied_message = message.replied_message
       ? new RepliedMessageDto(message.replied_message)
       : null;
+    this.is_silent = message.is_silent === true;
     this.quote = quoteIn(
       this.replied_message?.content,
       message.quote_offset,

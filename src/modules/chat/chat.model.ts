@@ -82,6 +82,11 @@ export class WsSendMessageDto {
   @ValidateNested()
   @Type(() => QuoteInputDto)
   quote?: QuoteInputDto;
+
+  // P3c: send silently (no sound, no push)
+  @IsOptional()
+  @IsBoolean()
+  silent?: boolean;
 }
 
 export class CallInviteDto {
