@@ -30,6 +30,7 @@ import {
   GIF_RENDITIONS,
   GifProviderImpl,
   GifRendition,
+  GifRequest,
   GifResultPage,
   blankHidden,
 } from './gif.provider';
@@ -197,7 +198,34 @@ export class GifService {
 
   async search(userId: string, input: GifSearchInput): Promise<GifPage> {
     if (!gifProxyOn(this.env)) throw new NotFoundException();
-    const q = cleanGifQuery(input.q);
+    return this.page(userId, cleanGifQuery(input.q), input);
+  }
+
+  /** T2 web: the provider's trending GIFs (G-rated) for the picker before anything is typed. Same limits as search. */
+  async trending(
+    userId: string,
+    input: Omit<GifSearchInput, 'q'>,
+  ): Promise<GifPage> {
+    if (!gifProxyOn(this.env)) throw new NotFoundException();
+    return this.page(userId, null, input);
+  }
+
+  /**
+   * T2 web: whether the picker may show its GIF tab (flag on, a provider with a readable key, a public media URL).
+   * Flag off = 404 like every GIF route. Nothing about the key but whether there is one.
+   */
+  async status(): Promise<{ enabled: boolean }> {
+    if (!gifProxyOn(this.env)) throw new NotFoundException();
+    const { provider, key } = await this.readSettings();
+    return { enabled: !!provider && !!key && !!chatPublicUrl(this.env) };
+  }
+
+  /** One page of search (q) or trending (q null): rate limit, settings, cache, then chat's own media URLs. */
+  private async page(
+    userId: string,
+    q: string | null,
+    input: Omit<GifSearchInput, 'q'>,
+  ): Promise<GifPage> {
     const limit = this.limitOf(input.limit);
     const pos = this.posOf(input.pos);
 
@@ -209,7 +237,8 @@ export class GifService {
     if (pos && !provider.checkPos(pos))
       throw bad('Bad page!||ទំព័រមិនត្រឹមត្រូវ!');
 
-    const cacheKey = `${provider.name}\n${q.toLowerCase()}\n${limit}\n${pos ?? ''}`;
+    // trending has no words; search words are never empty (cleanGifQuery), so the two never share an entry
+    const cacheKey = `${provider.name}\n${q === null ? '' : q.toLowerCase()}\n${limit}\n${pos ?? ''}`;
     let page: GifResultPage;
     const hit = this.cache.get(cacheKey);
     if (hit && this.now() - hit.at < GIF_CACHE_TTL_MS) {
@@ -218,7 +247,14 @@ export class GifService {
       page = hit.page;
     } else {
       if (hit) this.cache.delete(cacheKey);
-      page = await this.callSearch(provider, key, q, limit, pos);
+      page = await this.callSearch(
+        provider,
+        q === null
+          ? provider.trendingRequest(key, limit, pos)
+          : provider.searchRequest(key, q, limit, pos),
+        limit,
+        pos,
+      );
       this.cache.set(cacheKey, { at: this.now(), page });
       while (this.cache.size > GIF_CACHE_MAX)
         this.cache.delete(this.cache.keys().next().value as string);
@@ -243,8 +279,7 @@ export class GifService {
 
   private async callSearch(
     provider: GifProviderImpl,
-    key: string,
-    q: string,
+    req: GifRequest,
     limit: number,
     pos: string | null,
   ) {
@@ -259,7 +294,6 @@ export class GifService {
           items,
         }),
       );
-    const req = provider.searchRequest(key, q, limit, pos);
     const res = await this.send(req.url, req.headers, 'error', (s) => line(s));
     if (res.status !== 200) {
       line(res.status);

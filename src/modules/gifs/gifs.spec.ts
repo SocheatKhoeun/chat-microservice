@@ -795,3 +795,99 @@ describe('GIF key at rest (PM 2026-12-05: never plain text)', () => {
     expect(JSON.stringify(st)).not.toContain(KEY.slice(0, -4));
   });
 });
+
+describe('T2 web: trending and status', () => {
+  it('trending calls Giphy trending with the key, limit, offset and rating=g only: no words, no user data', async () => {
+    const s = setup();
+    const page = await s.svc.trending(USER, { limit: '12', pos: '24' });
+    expect(s.fetch.calls).toHaveLength(1);
+    const u = new URL(s.fetch.calls[0].url);
+    expect(u.origin + u.pathname).toBe(
+      'https://api.giphy.com/v1/gifs/trending',
+    );
+    expect([...u.searchParams.keys()].sort()).toEqual(
+      ['api_key', 'limit', 'offset', 'rating'].sort(),
+    );
+    expect(u.searchParams.get('rating')).toBe('g');
+    expect(u.searchParams.get('limit')).toBe('12');
+    expect(u.searchParams.get('offset')).toBe('24');
+    expect(s.fetch.calls[0].init?.headers).toEqual({
+      accept: 'application/json',
+    });
+    const json = JSON.stringify(page);
+    expect(json).not.toContain(KEY);
+    expect(json).not.toContain(USER);
+    expect(page.items[0].preview_url).toMatch(
+      /^https:\/\/chat\.example\.gov\.kh\/api\/v1\/gifs\/m\/[^/]+\/abcDEF0xyz\/preview$/,
+    );
+  });
+
+  it('trending is cached apart from any search, and counts in the same per-user limit', async () => {
+    const s = setup();
+    await s.svc.trending(USER, {});
+    await s.svc.trending(USER, {});
+    expect(s.fetch.calls).toHaveLength(1);
+    await s.svc.search(USER, { q: 'cat' });
+    expect(s.fetch.calls).toHaveLength(2);
+    expect(s.fetch.calls[1].url).toContain('/v1/gifs/search');
+    for (let i = 0; i < 27; i++) await s.svc.trending(USER, {});
+    const e = await s.svc.trending(USER, {}).catch((x) => x);
+    expect(e.getStatus()).toBe(429);
+  });
+
+  it('trending: flag off 404, not set up 503, a bad page 400, all before any provider call', async () => {
+    const off = setup({ env: { CHAT_GIF_PROXY: 'off' } });
+    expect((await off.svc.trending(USER, {}).catch((e) => e)).getStatus()).toBe(
+      404,
+    );
+    const noKey = setup({ settings: { [GIF_SETTING_PROVIDER]: 'giphy' } });
+    expect(
+      (await noKey.svc.trending(USER, {}).catch((e) => e)).getResponse().code,
+    ).toBe('GIF_NOT_CONFIGURED');
+    const s = setup();
+    for (const input of [
+      { pos: '5000' },
+      { pos: 'a/b' },
+      { limit: '0' },
+      { limit: '51' },
+    ])
+      expect(
+        (await s.svc.trending(USER, input).catch((e) => e)).getStatus(),
+      ).toBe(400);
+    expect([
+      ...off.fetch.calls,
+      ...noKey.fetch.calls,
+      ...s.fetch.calls,
+    ]).toHaveLength(0);
+  });
+
+  it('status: flag off 404; on = enabled only with a provider, a readable key and a public URL; never the key', async () => {
+    const off = setup({ env: { CHAT_GIF_PROXY: 'off' } });
+    expect((await off.svc.status().catch((e) => e)).getStatus()).toBe(404);
+    const on = await setup().svc.status();
+    expect(on).toEqual({ enabled: true });
+    expect(JSON.stringify(on)).not.toContain(KEY.slice(-4));
+    expect(
+      await setup({
+        settings: { [GIF_SETTING_PROVIDER]: 'giphy' },
+      }).svc.status(),
+    ).toEqual({ enabled: false });
+    expect(
+      await setup({
+        settings: { [GIF_SETTING_PROVIDER]: 'giphy', [GIF_SETTING_KEY]: KEY },
+        raw: true,
+      }).svc.status(),
+    ).toEqual({ enabled: false });
+    expect(await setup({ env: { CHAT_PUBLIC_URL: '' } }).svc.status()).toEqual({
+      enabled: false,
+    });
+  });
+
+  it('the controller routes trending and status as the signed-in user', async () => {
+    const s = setup();
+    const c = new GifsController(s.svc);
+    const page = await c.trending({ user: { id: USER } }, { limit: '5' });
+    expect(page.items.length).toBeGreaterThan(0);
+    expect(await c.status()).toEqual({ enabled: true });
+  });
+});

@@ -56,6 +56,44 @@ export class GifsController {
     });
   }
 
+  @Get('trending')
+  @ApiBearerAuth()
+  @UseGuards(OauthJwtGuard)
+  @ApiOperation({
+    summary:
+      'T2 web: trending GIFs (G-rated) for the picker before anything is typed. Same items and paging as search.',
+  })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: '1..50, default 24',
+  })
+  @ApiQuery({
+    name: 'pos',
+    required: false,
+    description: 'next from the previous page',
+  })
+  trending(
+    @Req() req: { user: { id: string } },
+    @Query() query: Record<string, unknown>,
+  ) {
+    return this.gifs.trending(req.user.id, {
+      limit: query.limit,
+      pos: query.pos,
+    });
+  }
+
+  @Get('status')
+  @ApiBearerAuth()
+  @UseGuards(OauthJwtGuard)
+  @ApiOperation({
+    summary:
+      'T2 web: { enabled } = the picker may show its GIF tab (a provider and key are set). 404 while CHAT_GIF_PROXY is off.',
+  })
+  status() {
+    return this.gifs.status();
+  }
+
   @Get('m/:ticket/:id/:rendition')
   @ApiExcludeEndpoint()
   async media(
