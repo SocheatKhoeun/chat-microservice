@@ -19,6 +19,11 @@ import type {
 } from '../../../generated/prisma/client';
 import { Prisma } from '../../../generated/prisma/client';
 import {
+  groupAdminEnabled,
+  runWithAdminLog,
+  writeAdminLog,
+} from '../../common/utils/group-admin';
+import {
   conversation_member_role,
   conversation_type,
   message_type,
@@ -977,17 +982,40 @@ export class ConversationsService {
     this.assertGroupType(conversation);
     this.assertGroupAdmin(conversation, currentUserId);
 
-    const updated = await this.prismaService.conversations.update({
-      where: { id: conversation.id },
-      data: {
-        ...(dto.name !== undefined ? { name: dto.name } : {}),
-        ...(dto.description !== undefined
-          ? { description: dto.description }
-          : {}),
-        ...(dto.avatar_url !== undefined ? { avatar_url: dto.avatar_url } : {}),
-      },
-      include: { members: { include: { user: true } } },
-    });
+    const fields = (['name', 'description', 'avatar_url'] as const).filter(
+      (f) => dto[f] !== undefined && dto[f] !== conversation[f],
+    );
+    const updated = await runWithAdminLog(
+      this.prismaService,
+      (db) =>
+        db.conversations.update({
+          where: { id: conversation.id },
+          data: {
+            ...(dto.name !== undefined ? { name: dto.name } : {}),
+            ...(dto.description !== undefined
+              ? { description: dto.description }
+              : {}),
+            ...(dto.avatar_url !== undefined
+              ? { avatar_url: dto.avatar_url }
+              : {}),
+          },
+          include: { members: { include: { user: true } } },
+        }),
+      () =>
+        fields.length
+          ? {
+              conversation_id: conversation.id,
+              actor_id: currentUserId,
+              action: 'info_changed',
+              details: {
+                old: Object.fromEntries(
+                  fields.map((f) => [f, conversation[f] ?? null]),
+                ),
+                new: Object.fromEntries(fields.map((f) => [f, dto[f] ?? null])),
+              },
+            }
+          : null,
+    );
 
     const response = new GroupConversationResponseDto(updated);
 
@@ -1045,14 +1073,25 @@ export class ConversationsService {
 
     const joinedAt = new Date();
 
-    await this.prismaService.conversation_members.createMany({
-      data: newIds.map((user_id) => ({
-        conversation_id: conversation.id,
-        user_id,
-        role: conversation_member_role.member,
-        joined_at: joinedAt,
-      })),
-    });
+    await runWithAdminLog(
+      this.prismaService,
+      (db) =>
+        db.conversation_members.createMany({
+          data: newIds.map((user_id) => ({
+            conversation_id: conversation.id,
+            user_id,
+            role: conversation_member_role.member,
+            joined_at: joinedAt,
+          })),
+        }),
+      () =>
+        newIds.map((user_id) => ({
+          conversation_id: conversation.id,
+          actor_id: currentUserId,
+          action: 'member_added' as const,
+          target_user_id: user_id,
+        })),
+    );
 
     const existingMembers = conversation.members
       .filter((member) => !member.left_at)
@@ -1151,6 +1190,36 @@ export class ConversationsService {
           where: { id: successor.id },
           data: { role: conversation_member_role.owner },
         });
+
+      // P4e F9: a removal by an admin, and an owner handed on, go in the admin log (a member leaving does not)
+      if (groupAdminEnabled())
+        await writeAdminLog(tx, [
+          ...(isSelf
+            ? []
+            : [
+                {
+                  conversation_id: conversation.id,
+                  actor_id: currentUserId,
+                  action: 'member_removed' as const,
+                  target_user_id: targetUserId,
+                },
+              ]),
+          ...(successor
+            ? [
+                {
+                  conversation_id: conversation.id,
+                  actor_id: currentUserId,
+                  action: 'role_changed' as const,
+                  target_user_id: successor.user_id,
+                  details: {
+                    old: successor.role,
+                    new: conversation_member_role.owner,
+                    reason: 'owner_left',
+                  },
+                },
+              ]
+            : []),
+        ]);
     });
 
     // sec P3 #2: out of the room before anything else is broadcast there
@@ -1224,11 +1293,25 @@ export class ConversationsService {
         'That user is not a member of this group!||អ្នកប្រើប្រាស់នេះមិនមែនជាសមាជិកនៃក្រុមនេះទេ!',
       );
 
-    const updated = await this.prismaService.conversation_members.update({
-      where: { id: targetMember.id },
-      data: { role: dto.role },
-      include: { user: true },
-    });
+    const updated = await runWithAdminLog(
+      this.prismaService,
+      (db) =>
+        db.conversation_members.update({
+          where: { id: targetMember.id },
+          data: { role: dto.role },
+          include: { user: true },
+        }),
+      () =>
+        targetMember.role === dto.role
+          ? null
+          : {
+              conversation_id: conversation.id,
+              actor_id: currentUserId,
+              action: 'role_changed',
+              target_user_id: targetUserId,
+              details: { old: targetMember.role, new: dto.role },
+            },
+    );
 
     this.chatEventsService.safeBroadcast(() =>
       this.chatEventsService.broadcastToConversation(

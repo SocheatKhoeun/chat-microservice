@@ -123,6 +123,8 @@ model conversations {
   drafts conversation_drafts[]
   /// P3h E3: who cleared or deleted this chat, when, and up to which message (audit; never content)
   clears conversation_clears[]
+  /// P4e F9: what the group's owner and admins did (CHAT_GROUP_ADMIN=on; never message text)
+  admin_log conversation_admin_log[]
 
   @@map("conversations")
 }
@@ -690,4 +692,25 @@ model stickers {
 
   @@unique([pack_id, sha256])
   @@index([pack_id, archived_at])
+}
+
+/// P4e F9 (messages-telegram, CHAT_GROUP_ADMIN=on): the group's admin log ("recent actions"). One row per admin
+/// action, written in the same transaction as the action. details holds ids and old/new values only, never message
+/// text. Rows go with their conversation (cascade); nothing else deletes them.
+model conversation_admin_log {
+  id              Int      @id @default(autoincrement())
+  conversation_id Int
+  actor_id        String   @db.VarChar(255)
+  /// info_changed | member_added | member_removed | role_changed | admin_rights_changed | permissions_changed |
+  /// member_banned | member_unbanned | member_restricted | slow_mode_changed | message_deleted | message_pinned |
+  /// message_unpinned | topic_created | topic_updated | topic_deleted
+  action          String   @db.VarChar(32)
+  target_user_id  String?  @db.VarChar(255)
+  details         Json?
+  created_at      DateTime @default(now())
+
+  conversation conversations @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+
+  @@index([conversation_id, id])
+  @@map("conversation_admin_log")
 }

@@ -62,6 +62,7 @@ import {
   encryptMessageContent,
 } from '../../common/utils/message-crypto.util';
 import { expiryFor, forwardExpiry } from '../../common/utils/disappearing';
+import { runWithAdminLog } from '../../common/utils/group-admin';
 // T3: every message read brings its sticker (STICKER_INCLUDE next to each poll include)
 import { STICKER_INCLUDE } from '../stickers/sticker-view';
 
@@ -873,25 +874,31 @@ export class MessagesService {
         'Cannot pin a deleted message!||មិនអាចខ្ទាស់សារដែលបានលុបទេ!',
       );
 
-    const updated = await this.prismaService.messages.update({
-      where: { id: message.id },
-      data: {
-        is_pinned: true,
-        pinned_at: new Date(),
-        pinned_by: currentUserId,
-      },
-      include: {
-        replied_message: true,
-        attachments: true,
-        reactions: true,
-        reads: true,
-        deliveries: true,
-        mentions: true,
-        poll: POLL_INCLUDE,
-        sticker: STICKER_INCLUDE,
-        link_preview: true,
-      },
-    });
+    const updated = await runWithAdminLog(
+      this.prismaService,
+      (db) =>
+        db.messages.update({
+          where: { id: message.id },
+          data: {
+            is_pinned: true,
+            pinned_at: new Date(),
+            pinned_by: currentUserId,
+          },
+          include: {
+            replied_message: true,
+            attachments: true,
+            reactions: true,
+            reads: true,
+            deliveries: true,
+            mentions: true,
+            poll: POLL_INCLUDE,
+            sticker: STICKER_INCLUDE,
+            link_preview: true,
+          },
+        }),
+      () =>
+        this.pinLog(conversation, currentUserId, 'message_pinned', messageHash),
+    );
 
     const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
     const response = new MessageResponseDto(updated, baseUrl);
@@ -913,16 +920,44 @@ export class MessagesService {
 
     if (!message.is_pinned) return; // wasn't pinned — idempotent, not an error
 
-    await this.prismaService.messages.update({
-      where: { id: message.id },
-      data: { is_pinned: false, pinned_at: null, pinned_by: null },
-    });
+    await runWithAdminLog(
+      this.prismaService,
+      (db) =>
+        db.messages.update({
+          where: { id: message.id },
+          data: { is_pinned: false, pinned_at: null, pinned_by: null },
+        }),
+      () =>
+        this.pinLog(
+          conversation,
+          currentUserId,
+          'message_unpinned',
+          messageHash,
+        ),
+    );
 
     this.broadcastToConversation(conversation, 'message:unpinned', {
       conversation_hash: conversationHash,
       message_hash: messageHash,
       user_id: currentUserId,
     });
+  }
+
+  /** P4e F9: a pin or unpin in a group goes in the admin log (a direct chat has none). */
+  private pinLog(
+    conversation: { id: number; type: conversation_type | null },
+    actorId: string,
+    action: 'message_pinned' | 'message_unpinned',
+    messageHash: string,
+  ) {
+    return conversation.type === conversation_type.group
+      ? {
+          conversation_id: conversation.id,
+          actor_id: actorId,
+          action,
+          details: { message_hash: messageHash },
+        }
+      : null;
   }
 
   async listPinnedMessages(
