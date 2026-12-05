@@ -12,6 +12,12 @@ import {
   chatRateLimiter,
 } from '../../common/services/rate-limit/rate-limit';
 
+// chat-inbox-paging-last-message: a list bucket is read first as ids (select), then as items (include);
+// the marked-unread lookup of the unread counts is neither
+const listIds = (a: any) =>
+  !!a.select?.conversation_id &&
+  !(a.where?.marked_unread_at && 'not' in a.where.marked_unread_at);
+
 const mem = (id: number, user_id: string, left_at: Date | null = null) => ({
   id,
   user_id,
@@ -269,7 +275,7 @@ describe('P3h E3 deleted chats leave the list and come back with a new message',
     await t.svc.listConversations('me', {});
     await t.svc.listUnreadConversations('me', {});
     const wheres = (t.findMany.mock.calls as any[])
-      .filter((c) => c[0].include)
+      .filter((c) => c[0].include || listIds(c[0]))
       .map((c) => c[0].where);
     expect(wheres.length).toBeGreaterThanOrEqual(3);
     for (const w of wheres) expect(w).toMatchObject(shownInList('me'));
