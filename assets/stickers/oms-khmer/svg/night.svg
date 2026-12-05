@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+<style>.o{stroke:#3b2a20;stroke-width:8;stroke-linejoin:round;stroke-linecap:round}.l{fill:none;stroke-linecap:round;stroke-linejoin:round}</style>
+<filter id="edge" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+<feMorphology in="SourceAlpha" operator="dilate" radius="12" result="d"/>
+<feFlood flood-color="#ffffff"/><feComposite in2="d" operator="in" result="w"/>
+<feGaussianBlur in="d" stdDeviation="6" result="b"/><feOffset in="b" dy="6" result="o"/>
+<feFlood flood-color="#000000" flood-opacity="0.22"/><feComposite in2="o" operator="in" result="s"/>
+<feMerge><feMergeNode in="s"/><feMergeNode in="w"/><feMergeNode in="SourceGraphic"/></feMerge>
+</filter>
+<clipPath id="c"><circle cx="256" cy="256" r="212"/></clipPath><mask id="moon"><rect width="512" height="512" fill="#000"/><circle cx="318" cy="168" r="70" fill="#fff"/><circle cx="346" cy="146" r="60" fill="#000"/></mask>
+</defs>
+<g filter="url(#edge)">
+<circle cx="256" cy="256" r="212" fill="#283593"/>
+<g clip-path="url(#c)">
+<rect width="512" height="512" fill="#fff59d" mask="url(#moon)"/>
+<polygon fill="#fff59d" points="150.0,114.0 154.2,124.2 165.2,125.1 156.8,132.2 159.4,142.9 150.0,137.2 140.6,142.9 143.2,132.2 134.8,125.1 145.8,124.2"/>
+<polygon fill="#fff59d" points="204.0,186.0 206.6,192.4 213.5,192.9 208.3,197.4 209.9,204.1 204.0,200.5 198.1,204.1 199.7,197.4 194.5,192.9 201.4,192.4"/>
+<polygon fill="#fff59d" points="408.0,236.0 411.2,243.6 419.4,244.3 413.1,249.7 415.1,257.7 408.0,253.4 400.9,257.7 402.9,249.7 396.6,244.3 404.8,243.6"/>
+<polygon fill="#fff59d" points="118.0,227.0 120.4,232.7 126.6,233.2 121.9,237.3 123.3,243.3 118.0,240.1 112.7,243.3 114.1,237.3 109.4,233.2 115.6,232.7"/>
+<polygon fill="#fff59d" points="250.0,102.0 252.1,107.1 257.6,107.5 253.4,111.1 254.7,116.5 250.0,113.6 245.3,116.5 246.6,111.1 242.4,107.5 247.9,107.1"/>
+<rect x="30" y="410" width="460" height="120" fill="#1a1f4d"/>
+<rect x="186" y="356" width="10" height="64" fill="#141a46"/>
+<rect x="230" y="356" width="10" height="64" fill="#141a46"/>
+<rect x="282" y="356" width="10" height="64" fill="#141a46"/>
+<rect x="326" y="356" width="10" height="64" fill="#141a46"/>
+<rect x="170" y="296" width="178" height="66" fill="#141a46"/>
+<path fill="#141a46" d="M146 302 L190 238 L328 238 L372 302 L356 300 L338 270 L180 270 L162 300 Z"/>
+<path fill="#141a46" d="M180 248 L144 222 L170 236 Z M338 248 L374 222 L348 236 Z"/>
+<rect x="212" y="314" width="30" height="26" fill="#ffd54f"/><rect x="276" y="314" width="30" height="26" fill="#ffd54f"/>
+<path class="l" stroke="#141a46" stroke-width="12" d="M412 414 Q408 360 414 304"/>
+<polygon fill="#141a46" points="414.0,260.0 419.3,278.6 432.6,264.6 428.6,283.5 446.9,277.3 434.6,292.2 453.7,295.2 435.8,302.7 451.4,314.2 432.1,312.5 440.5,329.9 424.2,319.5 423.6,338.8 414.0,322.0 404.4,338.8 403.8,319.5 387.5,329.9 395.9,312.5 376.6,314.2 392.2,302.7 374.3,295.2 393.4,292.2 381.1,277.3 399.4,283.5 395.4,264.6 408.7,278.6"/>
+</g>
+<circle class="o" cx="256" cy="256" r="212" fill="none"/>
+</g>
+</svg>

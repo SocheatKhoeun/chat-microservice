@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+<style>.o{stroke:#3b2a20;stroke-width:8;stroke-linejoin:round;stroke-linecap:round}.l{fill:none;stroke-linecap:round;stroke-linejoin:round}</style>
+<filter id="edge" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+<feMorphology in="SourceAlpha" operator="dilate" radius="12" result="d"/>
+<feFlood flood-color="#ffffff"/><feComposite in2="d" operator="in" result="w"/>
+<feGaussianBlur in="d" stdDeviation="6" result="b"/><feOffset in="b" dy="6" result="o"/>
+<feFlood flood-color="#000000" flood-opacity="0.22"/><feComposite in2="o" operator="in" result="s"/>
+<feMerge><feMergeNode in="s"/><feMergeNode in="w"/><feMergeNode in="SourceGraphic"/></feMerge>
+</filter>
+
+</defs>
+<g filter="url(#edge)">
+<path class="l" stroke="#b0bec5" stroke-width="10" d="M206 150 C186 124 226 104 206 76"/>
+<path class="l" stroke="#b0bec5" stroke-width="10" d="M256 140 C236 112 276 92 256 62"/>
+<path class="l" stroke="#b0bec5" stroke-width="10" d="M306 150 C286 124 326 104 306 76"/>
+<path class="l" stroke="#3b2a20" stroke-width="26" d="M352 214 L436 120"/>
+<path class="l" stroke="#cfd8dc" stroke-width="14" d="M352 214 L436 120"/>
+<path class="o" fill="#ffffff" d="M118 284 C128 204 198 172 256 172 C314 172 384 204 394 284 Z"/>
+<ellipse cx="200" cy="230" rx="9" ry="5" fill="#e0e0e0" transform="rotate(20 200 230)"/>
+<ellipse cx="240" cy="206" rx="9" ry="5" fill="#e0e0e0" transform="rotate(-10 240 206)"/>
+<ellipse cx="290" cy="222" rx="9" ry="5" fill="#e0e0e0" transform="rotate(30 290 222)"/>
+<ellipse cx="330" cy="250" rx="9" ry="5" fill="#e0e0e0" transform="rotate(-25 330 250)"/>
+<ellipse cx="170" cy="262" rx="9" ry="5" fill="#e0e0e0" transform="rotate(10 170 262)"/>
+<ellipse cx="262" cy="252" rx="9" ry="5" fill="#e0e0e0" transform="rotate(0 262 252)"/>
+<ellipse class="o" cx="338" cy="236" rx="30" ry="20" fill="#cfd8dc" transform="rotate(-40 338 236)"/>
+<path class="o" fill="#e3f2fd" d="M104 282 L408 282 C408 374 344 424 256 424 C168 424 104 374 104 282 Z"/>
+<path class="l" stroke="#1565c0" stroke-width="10" d="M118 314 L394 314"/>
+<circle cx="150" cy="350" r="7" fill="#1565c0"/>
+<circle cx="188" cy="350" r="7" fill="#1565c0"/>
+<circle cx="226" cy="350" r="7" fill="#1565c0"/>
+<circle cx="264" cy="350" r="7" fill="#1565c0"/>
+<circle cx="302" cy="350" r="7" fill="#1565c0"/>
+<circle cx="340" cy="350" r="7" fill="#1565c0"/>
+<circle cx="378" cy="350" r="7" fill="#1565c0"/>
+<rect class="o" x="206" y="418" width="100" height="26" rx="8" fill="#bbdefb"/>
+</g>
+</svg>

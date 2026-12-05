@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+<style>.o{stroke:#3b2a20;stroke-width:8;stroke-linejoin:round;stroke-linecap:round}.l{fill:none;stroke-linecap:round;stroke-linejoin:round}</style>
+<filter id="edge" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+<feMorphology in="SourceAlpha" operator="dilate" radius="12" result="d"/>
+<feFlood flood-color="#ffffff"/><feComposite in2="d" operator="in" result="w"/>
+<feGaussianBlur in="d" stdDeviation="6" result="b"/><feOffset in="b" dy="6" result="o"/>
+<feFlood flood-color="#000000" flood-opacity="0.22"/><feComposite in2="o" operator="in" result="s"/>
+<feMerge><feMergeNode in="s"/><feMergeNode in="w"/><feMergeNode in="SourceGraphic"/></feMerge>
+</filter>
+
+</defs>
+<g filter="url(#edge)">
+<ellipse class="o" cx="256" cy="404" rx="176" ry="46" fill="#3fa34d"/>
+<ellipse cx="256" cy="400" rx="128" ry="26" fill="#6cc072"/>
+<path class="o" fill="#f7a8c8" d="M256 384 C170 374 118 304 128 228 C190 238 242 300 256 384 Z"/>
+<path class="o" fill="#f7a8c8" d="M 256 384 C 342 374 394 304 384 228 C 322 238 270 300 256 384 Z"/>
+<path class="o" fill="#ee7fb0" d="M256 384 C196 354 174 262 198 178 C240 208 262 300 256 384 Z"/>
+<path class="o" fill="#ee7fb0" d="M 256 384 C 316 354 338 262 314 178 C 272 208 250 300 256 384 Z"/>
+<path class="o" fill="#e8649a" d="M256 384 C218 334 216 200 256 118 C296 200 294 334 256 384 Z"/>
+<path class="l" stroke="#ffffff" stroke-opacity="0.55" stroke-width="6" d="M256 160 L256 340"/>
+<path class="l" stroke="#4fc3f7" stroke-width="9" d="M60 452 Q92 440 124 452"/>
+<path class="l" stroke="#4fc3f7" stroke-width="9" d="M388 452 Q420 440 452 452"/>
+</g>
+</svg>
