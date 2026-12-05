@@ -11,6 +11,12 @@ import {
 } from './conversations.model';
 import { MessagesService } from '../messages/messages.service';
 
+// chat-inbox-paging-last-message: a list bucket is read first as ids (select), then as items (include);
+// the marked-unread lookup of the unread counts is neither
+const listIds = (a: any) =>
+  !!a.select?.conversation_id &&
+  !(a.where?.marked_unread_at && 'not' in a.where.marked_unread_at);
+
 const T0 = new Date('2026-12-01T00:00:00Z');
 
 const member = (over: Record<string, unknown> = {}) => ({
@@ -238,7 +244,7 @@ describe('P3g A8 mark as unread: counts as unread', () => {
     const t = make();
     await t.svc.listConversations('me', {});
     const wheres = (t.prisma.conversation_members.findMany.mock.calls as any[])
-      .filter((c: any) => c[0].include)
+      .filter((c: any) => c[0].include || listIds(c[0]))
       .map((c: any) => c[0].where);
     const unreadBucket = wheres.find((w: any) => w.OR);
     expect(unreadBucket.OR[0]).toEqual({ marked_unread_at: { not: null } });

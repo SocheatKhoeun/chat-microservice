@@ -14,10 +14,10 @@ import {
   withTxRetry,
 } from '../../common/utils/prisma-error.util';
 import type {
-  Prisma,
   conversation_members,
   conversations,
 } from '../../../generated/prisma/client';
+import { Prisma } from '../../../generated/prisma/client';
 import {
   conversation_member_role,
   conversation_type,
@@ -178,8 +178,11 @@ export class ConversationsService {
     return response;
   }
 
-  // Page 1 (no cursor): pinned, then unread, then the newest of the rest.
+  // Page 1 (no cursor): pinned, then unread, then the rest by last activity.
   // The cursor pages through the rest only, so nothing repeats.
+  // chat-inbox-paging-last-message (CEO Yes 2026-12-05): unread and the rest go by last activity (the newest
+  // message, else the chat's creation), newest first, not by conversation id: an old direct chat with a new
+  // message is back at the top and never falls past the first page.
   async listConversations(
     currentUserId: string,
     query: ListConversationsQueryDto,
@@ -208,29 +211,24 @@ export class ConversationsService {
             ),
         query.cursor
           ? ([] as ConversationListItemDto[])
-          : this.buildConversationListItems(
-              currentUserId,
-              {
-                is_archived: archived,
-                is_pinned: false,
-                // P3g A8: a chat marked unread by hand sits with the unread ones
-                OR: [
-                  { marked_unread_at: { not: null } },
-                  { conversation: { messages: { some: unreadMessage } } },
-                ],
-              },
-              newestFirst,
-            ),
-        this.buildConversationListItems(
+          : this.listByLastActivity(currentUserId, {
+              is_archived: archived,
+              is_pinned: false,
+              // P3g A8: a chat marked unread by hand sits with the unread ones
+              OR: [
+                { marked_unread_at: { not: null } },
+                { conversation: { messages: { some: unreadMessage } } },
+              ],
+            }),
+        this.listByLastActivity(
           currentUserId,
           {
             is_archived: archived,
             is_pinned: false,
             marked_unread_at: null,
             conversation: { messages: { none: unreadMessage } },
-            ...(query.cursor ? { conversation_id: { lt: query.cursor } } : {}),
           },
-          newestFirst,
+          query.cursor,
           limit,
         ),
         this.countUnreadConversations(currentUserId, { is_archived: false }),
@@ -339,6 +337,70 @@ export class ConversationsService {
       next_cursor: rest.length === limit ? rest[rest.length - 1].id : null,
       total_unread_conversations,
     });
+  }
+
+  /**
+   * chat-inbox-paging-last-message: the user's matching conversations by last activity, newest first (ties: the
+   * newer conversation id). Last activity = the newest message's time (messages_conversation_id_id_idx finds it),
+   * else the chat's creation. `cursor` is still a conversation id (the previous page's last one, as the app and
+   * the api send it): the page starts after that conversation's place in this order.
+   */
+  async conversationIdsByLastActivity(
+    currentUserId: string,
+    where: Prisma.conversation_membersWhereInput,
+    cursor?: number,
+    take?: number,
+  ): Promise<number[]> {
+    const rows = await this.prismaService.conversation_members.findMany({
+      where: {
+        ...where,
+        user_id: currentUserId,
+        left_at: null,
+        ...shownInList(currentUserId),
+      },
+      select: { conversation_id: true },
+    });
+    const ids = rows.map((r) => r.conversation_id);
+    if (ids.length === 0) return [];
+    const lookup = cursor && !ids.includes(cursor) ? [...ids, cursor] : ids;
+    const acts = await this.prismaService.$queryRaw<
+      { id: number | bigint; at: Date }[]
+    >`SELECT c.id AS id, COALESCE(lm.created_at, c.created_at) AS at
+      FROM conversations c
+      LEFT JOIN messages lm
+        ON lm.id = (SELECT MAX(m.id) FROM messages m WHERE m.conversation_id = c.id)
+      WHERE c.id IN (${Prisma.join(lookup)})`;
+    const at = new Map(
+      acts.map((r) => [Number(r.id), new Date(r.at).getTime()]),
+    );
+    const key = (id: number) => at.get(id) ?? 0;
+    const newer = (a: number, b: number) => key(b) - key(a) || b - a;
+    let ordered = [...ids].sort(newer);
+    if (cursor) ordered = ordered.filter((id) => newer(cursor, id) < 0);
+    return take ? ordered.slice(0, take) : ordered;
+  }
+
+  /** The list items of conversationIdsByLastActivity, in that order. */
+  private async listByLastActivity(
+    currentUserId: string,
+    where: Prisma.conversation_membersWhereInput,
+    cursor?: number,
+    take?: number,
+  ): Promise<ConversationListItemDto[]> {
+    const ids = await this.conversationIdsByLastActivity(
+      currentUserId,
+      where,
+      cursor,
+      take,
+    );
+    if (ids.length === 0) return [];
+    const place = new Map(ids.map((id, i) => [id, i]));
+    const items = await this.buildConversationListItems(
+      currentUserId,
+      { ...where, conversation_id: { in: ids } },
+      [{ conversation_id: 'desc' }],
+    );
+    return items.sort((a, b) => place.get(a.id)! - place.get(b.id)!);
   }
 
   /** How many of the user's matching conversations have unread messages. */
