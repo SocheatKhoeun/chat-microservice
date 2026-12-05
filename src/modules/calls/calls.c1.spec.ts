@@ -4,6 +4,7 @@
 //    never answered to the api (the bell); a declined or answered call sends none; off = no notice
 //  - the trusted client's audit read: metadata only, the client's own users, a bounded window; off = 404
 /* eslint-disable @typescript-eslint/require-await */
+import type { CallMissed } from '../../common/services/call-missed/call-missed.service';
 import { chatRateLimiter } from '../../common/services/rate-limit/rate-limit';
 import { callsC1On } from '../../common/utils/calls-flag.util';
 import { AuditCallDto, CallResponseDto } from './calls.model';
@@ -23,7 +24,10 @@ const group: Conv = {
   members: [{ user_id: 'a' }, { user_id: 'b' }, { user_id: 'c' }],
 };
 
-const missedMock = () => ({ send: jest.fn(async () => 'sent') });
+// typed like CallMissedService.send, so mock.calls[i][0] is a CallMissed (tsc)
+const missedMock = () => ({
+  send: jest.fn<Promise<'sent'>, [CallMissed]>(async () => 'sent'),
+});
 const flush = () => new Promise((r) => setImmediate(r));
 
 beforeEach(() => {
@@ -132,9 +136,7 @@ describe('calls C1: missed-call notices', () => {
     await flush();
     expect(h.store.calls[0].status).toBe('cancelled');
     expect(m.send).toHaveBeenCalledTimes(1);
-    expect(
-      (m.send.mock.calls[0][0] as { user_ids: string[] }).user_ids,
-    ).toEqual(['b']);
+    expect(m.send.mock.calls[0][0].user_ids).toEqual(['b']);
     h.calls.onModuleDestroy();
   });
 
