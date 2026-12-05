@@ -62,7 +62,15 @@ import {
   encryptMessageContent,
 } from '../../common/utils/message-crypto.util';
 import { expiryFor, forwardExpiry } from '../../common/utils/disappearing';
-import { runWithAdminLog } from '../../common/utils/group-admin';
+import {
+  assertCanSendIn,
+  assertRightIn,
+  groupAdminEnabled,
+  mayEmbedLinksIn,
+  rightBit,
+  rightsOf,
+  runWithAdminLog,
+} from '../../common/utils/group-admin';
 // T3: every message read brings its sticker (STICKER_INCLUDE next to each poll include)
 import { STICKER_INCLUDE } from '../stickers/sticker-view';
 
@@ -182,6 +190,7 @@ export class MessagesService {
       conversationHash,
       dto,
       opts.resolved,
+      { poll: !!opts.poll, sticker: !!opts.stickerId },
     );
 
     const created = await this.prismaService.messages.create({
@@ -240,7 +249,8 @@ export class MessagesService {
     void this.linkPreviews?.attach(
       response,
       conversation,
-      dto.link_preview !== false,
+      dto.link_preview !== false &&
+        this.mayEmbedLinks(conversation, currentUserId),
     );
 
     return response;
@@ -257,6 +267,7 @@ export class MessagesService {
     conversationHash: string,
     dto: SendMessageDto,
     resolved?: ResolvedAttachment[],
+    kind: { poll?: boolean; sticker?: boolean } = {},
   ) {
     if (!dto.content && !(resolved ?? dto.attachments)?.length)
       throw new BadRequestException(
@@ -274,6 +285,12 @@ export class MessagesService {
     );
 
     await this.assertDirectNotBlocked(conversation, currentUserId);
+    // P4e F3: the group's member permissions (and a restriction) for this kind of message
+    assertCanSendIn(conversation, currentUserId, [
+      ...((resolved ?? dto.attachments)?.length ? ['send_media' as const] : []),
+      ...(kind.sticker ? ['send_stickers' as const] : []),
+      ...(kind.poll ? ['send_polls' as const] : []),
+    ]);
 
     const topic =
       dto.topic_hash && dto.topic_hash !== 'general'
@@ -867,6 +884,7 @@ export class MessagesService {
       conversation,
       currentUserId,
     );
+    this.assertMayPin(conversation, currentUserId);
     const message = await this.getOwnedMessage(conversation.id, messageHash);
 
     if (message.deleted_at)
@@ -916,6 +934,7 @@ export class MessagesService {
       conversationHash,
       currentUserId,
     );
+    this.assertMayPin(conversation, currentUserId);
     const message = await this.getOwnedMessage(conversation.id, messageHash);
 
     if (!message.is_pinned) return; // wasn't pinned — idempotent, not an error
@@ -941,6 +960,57 @@ export class MessagesService {
       message_hash: messageHash,
       user_id: currentUserId,
     });
+  }
+
+  /** P4e F3: links in a group get a preview only while the sender may embed links (flag off: always). */
+  private mayEmbedLinks(
+    conversation: Parameters<typeof mayEmbedLinksIn>[0],
+    userId: string,
+  ): boolean {
+    return mayEmbedLinksIn(conversation, userId);
+  }
+
+  /** P4e F3: in a group, pinning needs pin_messages (an admin right, or the members' permission). */
+  private assertMayPin(
+    conversation: Parameters<typeof assertRightIn>[0],
+    userId: string,
+  ): void {
+    if (!groupAdminEnabled() || conversation.type !== conversation_type.group)
+      return;
+    assertRightIn(conversation, userId, 'pin_messages', 'pin_messages');
+  }
+
+  /**
+   * Another member's message: flag off (or a direct chat) never. P4e F3: in a group, an admin with delete_messages,
+   * but the owner's messages only by the owner.
+   */
+  private assertMayDeleteOthers(
+    conversation: Parameters<typeof assertRightIn>[0],
+    userId: string,
+    message: { sender_id: string },
+  ): void {
+    const own = new ForbiddenException(
+      'You can only delete your own messages!||អ្នកអាចលុបបានតែសារផ្ទាល់ខ្លួនប៉ុណ្ណោះ!',
+    );
+    if (!groupAdminEnabled() || conversation.type !== conversation_type.group)
+      throw own;
+    const actor = conversation.members.find(
+      (m) => m.user_id === userId && !m.left_at,
+    );
+    if ((rightsOf(actor) & rightBit('delete_messages')) === 0) throw own;
+    const sender = conversation.members.find(
+      (m) => m.user_id === message.sender_id,
+    );
+    if (
+      sender?.role === conversation_member_role.owner &&
+      actor?.role !== conversation_member_role.owner
+    )
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: 'DELETE_TARGET_DENIED',
+        message:
+          "Only the owner can delete the owner's messages!||មានតែម្ចាស់ក្រុមទេដែលអាចលុបសាររបស់ម្ចាស់ក្រុមបាន!",
+      });
   }
 
   /** P4e F9: a pin or unpin in a group goes in the admin log (a direct chat has none). */
@@ -1121,7 +1191,11 @@ export class MessagesService {
     // no: now, or at send (a link with no stored preview); a miss is retried only when the edit asks for it
     const hadLink = !!firstUrl(decryptMessageContent(message));
     const wanted = dto.link_preview ?? (!!message.link_preview || !hadLink);
-    void this.linkPreviews?.refresh(response, conversation, wanted);
+    void this.linkPreviews?.refresh(
+      response,
+      conversation,
+      wanted && this.mayEmbedLinks(conversation, currentUserId),
+    );
 
     return response;
   }
@@ -1137,20 +1211,19 @@ export class MessagesService {
     );
     const message = await this.getOwnedMessage(conversation.id, messageHash);
 
-    if (message.sender_id !== currentUserId)
-      throw new ForbiddenException(
-        'You can only delete your own messages!||អ្នកអាចលុបបានតែសារផ្ទាល់ខ្លួនប៉ុណ្ណោះ!',
-      );
+    const byAdmin = message.sender_id !== currentUserId;
+    if (byAdmin)
+      this.assertMayDeleteOthers(conversation, currentUserId, message);
     if (message.deleted_at) return; // already deleted — idempotent
 
-    await this.prismaService.$transaction([
-      this.prismaService.message_attachments.deleteMany({
+    const erase = (db: Prisma.TransactionClient) => [
+      db.message_attachments.deleteMany({
         where: { message_id: message.id },
       }),
-      this.prismaService.message_mentions.deleteMany({
+      db.message_mentions.deleteMany({
         where: { message_id: message.id },
       }),
-      this.prismaService.messages.update({
+      db.messages.update({
         where: { id: message.id },
         data: {
           message_conent: null,
@@ -1158,7 +1231,24 @@ export class MessagesService {
           deleted_at: new Date(),
         },
       }),
-    ]);
+    ];
+    if (!byAdmin)
+      await this.prismaService.$transaction(erase(this.prismaService));
+    // P4e F3: an admin deleting another member's message: the erase and its admin log row in one transaction
+    else
+      await runWithAdminLog(
+        this.prismaService,
+        async (db) => {
+          for (const op of erase(db)) await op;
+        },
+        () => ({
+          conversation_id: conversation.id,
+          actor_id: currentUserId,
+          action: 'message_deleted',
+          target_user_id: message.sender_id,
+          details: { message_hash: messageHash },
+        }),
+      );
 
     this.broadcastToConversation(conversation, 'message:deleted', {
       conversation_hash: conversationHash,
@@ -1220,6 +1310,12 @@ export class MessagesService {
       throw new BadRequestException(
         'Cannot forward a deleted message!||មិនអាចបញ្ជូនសារដែលបានលុបបានទេ!',
       );
+    // P4e F3: a forward into a group needs the permissions a send of the same kind would
+    assertCanSendIn(targetConversation, currentUserId, [
+      ...(source.attachments.length ? ['send_media' as const] : []),
+      ...(source.sticker_id ? ['send_stickers' as const] : []),
+    ]);
+    const keepPreview = this.mayEmbedLinks(targetConversation, currentUserId);
 
     // Always credit the original sender, even when forwarding a message
     // that was itself forwarded — this way forwards never chain.
@@ -1245,14 +1341,15 @@ export class MessagesService {
         // T3: a forwarded sticker points at the same sticker (members of the new chat may then open its image)
         sticker_id: source.sticker_id,
         // sec P3 #4: the copy shows what the source shows (its sealed preview copied, no new fetch; none = none)
-        link_preview: source.link_preview
-          ? {
-              create: {
-                payload: source.link_preview.payload,
-                payload_key: source.link_preview.payload_key,
-              },
-            }
-          : undefined,
+        link_preview:
+          source.link_preview && keepPreview
+            ? {
+                create: {
+                  payload: source.link_preview.payload,
+                  payload_key: source.link_preview.payload_key,
+                },
+              }
+            : undefined,
         attachments: source.attachments.length
           ? {
               create: source.attachments.map((a) => ({

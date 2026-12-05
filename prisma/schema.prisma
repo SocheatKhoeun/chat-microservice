@@ -108,6 +108,10 @@ model conversations {
   disappear_set_by  String?   @db.VarChar(255)
   disappear_set_at  DateTime?
 
+  /// P4e F3 (CHAT_GROUP_ADMIN=on): what plain members may do, a bit mask of MEMBER_PERMS (null = the default:
+  /// send everything and pin; no invite, no info change)
+  member_perms Int?
+
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
 
@@ -148,6 +152,10 @@ model conversation_members {
   marked_unread_at  DateTime?
   /// P3h E3: "delete chat" for this member: left out of their chat list until a newer message arrives
   hidden_at         DateTime?
+  /// P4e F3: an admin's rights, a bit mask of ADMIN_RIGHTS (null = the default: all but add_admins)
+  admin_rights      Int?
+  /// P4e F3: who made this member an admin (an admin with add_admins may edit only admins they promoted)
+  promoted_by       String?   @db.VarChar(255)
 
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt

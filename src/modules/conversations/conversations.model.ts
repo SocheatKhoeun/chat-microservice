@@ -1,4 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  type AdminRight,
+  groupAdminEnabled,
+  rightsOf,
+  rightsView,
+} from '../../common/utils/group-admin';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -526,17 +532,32 @@ export class GroupMemberDto implements Pick<
   })
   last_seen_at: Date | null;
 
+  @ApiPropertyOptional({
+    description:
+      'P4e F3 (CHAT_GROUP_ADMIN=on): the admin rights of an owner or admin, every key true/false. Absent otherwise.',
+  })
+  rights?: Record<AdminRight, boolean>;
+
   constructor(
     member: Pick<
       conversation_members,
       'user_id' | 'role' | 'nickname' | 'joined_at'
-    > & { user?: Pick<users, 'last_seen_at'> | null },
+    > & {
+      user?: Pick<users, 'last_seen_at'> | null;
+      admin_rights?: number | null;
+    },
   ) {
     this.user_id = member.user_id;
     this.role = member.role;
     this.nickname = member.nickname;
     this.joined_at = member.joined_at;
     this.last_seen_at = member.user?.last_seen_at ?? null;
+    if (
+      groupAdminEnabled() &&
+      (member.role === conversation_member_role.owner ||
+        member.role === conversation_member_role.admin)
+    )
+      this.rights = rightsView(rightsOf(member));
   }
 }
 

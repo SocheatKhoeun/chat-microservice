@@ -118,7 +118,11 @@ export class TopicsService {
       currentUserId,
     );
     this.conversationsService.assertGroupType(conversation);
-    this.conversationsService.assertGroupAdmin(conversation, currentUserId);
+    this.conversationsService.assertGroupRight(
+      conversation,
+      currentUserId,
+      'manage_topics',
+    );
 
     const topic = await runWithAdminLog(
       this.prismaService,
@@ -159,7 +163,11 @@ export class TopicsService {
       currentUserId,
     );
     this.conversationsService.assertGroupType(conversation);
-    this.conversationsService.assertGroupAdmin(conversation, currentUserId);
+    this.conversationsService.assertGroupRight(
+      conversation,
+      currentUserId,
+      'manage_topics',
+    );
     const topic = await this.findActiveTopic(conversation.id, topicHash);
 
     const updated = await runWithAdminLog(
@@ -204,7 +212,11 @@ export class TopicsService {
       currentUserId,
     );
     this.conversationsService.assertGroupType(conversation);
-    this.conversationsService.assertGroupAdmin(conversation, currentUserId);
+    this.conversationsService.assertGroupRight(
+      conversation,
+      currentUserId,
+      'manage_topics',
+    );
     const topic = await this.findActiveTopic(conversation.id, topicHash);
 
     await runWithAdminLog(
