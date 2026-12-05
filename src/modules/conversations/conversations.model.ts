@@ -287,7 +287,7 @@ export class ConversationListItemDto implements Pick<
     this.type = input.type;
     this.name = input.name;
     this.description = input.description;
-    this.avatar_url = input.avatar_url;
+    this.avatar_url = presentAvatarUrl(input.avatar_url, baseUrl);
     this.created_at = input.created_at;
     this.updated_at = input.updated_at;
     this.sender_id = input.sender_id;
@@ -582,6 +582,24 @@ type GroupConversationMemberInput = Pick<
   'user_id' | 'role' | 'nickname' | 'joined_at' | 'left_at'
 >;
 
+/**
+ * chat-app-compat B2 (PM 2026-12-05): a group photo is stored as the raw storage path the upload returned
+ * ("/images/<file>"), which no client can open: the released app resolves it against the chat host root (404) and
+ * the web shows only http(s) links. A response for a viewer presents it like a message file, `baseUrl + path`
+ * (baseUrl = SettingService.getFileBaseUrl(viewer): chat's ticket route, so every open still checks that this viewer
+ * may see it, i.e. an active member of that conversation). The stored value is never changed; anything that is not
+ * a plain /images path (an http(s) link, an older value) is returned as it is.
+ */
+const STORED_AVATAR_RE = /^\/images\/[A-Za-z0-9_][A-Za-z0-9._-]{0,240}$/;
+export function presentAvatarUrl(
+  stored: string | null,
+  baseUrl: string | undefined,
+): string | null {
+  if (!stored || !baseUrl || !STORED_AVATAR_RE.test(stored)) return stored;
+  if (stored.includes('..')) return stored;
+  return baseUrl + stored;
+}
+
 export class GroupConversationResponseDto implements Pick<
   conversations,
   | 'id'
@@ -632,13 +650,15 @@ export class GroupConversationResponseDto implements Pick<
       | 'created_at'
       | 'updated_at'
     > & { members: GroupConversationMemberInput[] },
+    // B2: the viewer's file base; left out (socket broadcasts to many members) the stored value is sent unchanged
+    baseUrl?: string,
   ) {
     this.id = conversation.id;
     this.hash = conversation.hash;
     this.type = conversation.type;
     this.name = conversation.name;
     this.description = conversation.description;
-    this.avatar_url = conversation.avatar_url;
+    this.avatar_url = presentAvatarUrl(conversation.avatar_url, baseUrl);
     this.created_at = conversation.created_at;
     this.updated_at = conversation.updated_at;
     // Only active members belong in the response — someone who left is no
