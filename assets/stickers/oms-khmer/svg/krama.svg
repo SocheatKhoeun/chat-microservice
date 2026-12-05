@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+<style>.o{stroke:#3b2a20;stroke-width:8;stroke-linejoin:round;stroke-linecap:round}.l{fill:none;stroke-linecap:round;stroke-linejoin:round}</style>
+<filter id="edge" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+<feMorphology in="SourceAlpha" operator="dilate" radius="12" result="d"/>
+<feFlood flood-color="#ffffff"/><feComposite in2="d" operator="in" result="w"/>
+<feGaussianBlur in="d" stdDeviation="6" result="b"/><feOffset in="b" dy="6" result="o"/>
+<feFlood flood-color="#000000" flood-opacity="0.22"/><feComposite in2="o" operator="in" result="s"/>
+<feMerge><feMergeNode in="s"/><feMergeNode in="w"/><feMergeNode in="SourceGraphic"/></feMerge>
+</filter>
+<pattern id="k" width="44" height="44" patternUnits="userSpaceOnUse" patternTransform="rotate(-4)"><rect width="44" height="44" fill="#ffffff"/><rect width="44" height="16" fill="#c62828" opacity="0.85"/><rect width="16" height="44" fill="#c62828" opacity="0.85"/><rect width="16" height="16" fill="#7f1414"/></pattern>
+</defs>
+<g filter="url(#edge)">
+<path class="l" stroke="#c62828" stroke-width="6" d="M112 152 L90 158"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M402 130 L424 134"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M112 169 L90 175"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M402 147 L424 151"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M112 187 L90 193"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M402 164 L424 168"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M111 204 L90 210"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M402 181 L424 185"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M111 222 L90 228"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M402 198 L424 202"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M111 239 L90 245"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M402 215 L424 219"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M111 256 L90 262"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M402 232 L424 236"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M111 274 L90 280"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M402 249 L424 253"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M110 291 L90 297"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M402 266 L424 270"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M110 309 L90 315"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M402 283 L424 287"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M110 326 L90 332"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M402 300 L424 304"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M110 343 L90 349"/>
+<path class="l" stroke="#c62828" stroke-width="6" d="M402 317 L424 321"/>
+<path class="o" fill="url(#k)" d="M110 148 L400 126 L414 330 L124 352 Z"/>
+<path class="o" fill="url(#k)" d="M124 352 L414 330 L404 386 L134 410 Z"/>
+<path fill="#000000" opacity="0.16" d="M124 352 L414 330 L404 386 L134 410 Z"/>
+<polygon class="o" style="stroke-width:5" fill="#fff59d" points="430.0,96.0 436.1,113.9 454.0,120.0 436.1,126.1 430.0,144.0 423.9,126.1 406.0,120.0 423.9,113.9"/>
+<polygon class="o" style="stroke-width:5" fill="#fff59d" points="84.0,402.0 88.6,415.4 102.0,420.0 88.6,424.6 84.0,438.0 79.4,424.6 66.0,420.0 79.4,415.4"/>
+</g>
+</svg>

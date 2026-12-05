@@ -4,6 +4,7 @@ import type { PrismaService } from '../../core/services/prisma/prisma.service';
 import type { SettingService } from '../../core/services/setting/setting.service';
 import type { StickerRoleService } from '../../common/services/sticker-role/sticker-role.service';
 import {
+  SERVED_PATH_RE,
   fileTicketKey,
   signFileTicket,
 } from '../../common/utils/file-ticket.util';
@@ -105,5 +106,25 @@ describe('T3 sticker files (the ticket route)', () => {
       expect((e.getResponse() as { code: string }).code).toBe('FILE_NOT_FOUND');
     }
     expect(initS3).not.toHaveBeenCalled();
+  });
+
+  it('S4: a stored sticker name is always one the file route serves (the krama 404: a base64url name began with "-")', async () => {
+    const { svc } = make();
+    const anySvc = svc as unknown as Record<string, unknown>;
+    const stored: string[] = [];
+    anySvc.scan = jest.fn().mockResolvedValue(undefined);
+    anySvc.initS3 = jest.fn().mockResolvedValue(undefined);
+    anySvc.s3Client = { bucketExists: jest.fn().mockResolvedValue(true) };
+    anySvc.store = jest.fn((path: string) => {
+      stored.push(path);
+      return Promise.resolve();
+    });
+    for (let i = 0; i < 300; i++)
+      await svc.storeSticker(Buffer.from('x'), 'image/webp', 'webp', 'u1');
+    expect(stored).toHaveLength(300);
+    for (const p of stored) {
+      expect(p).toMatch(/^\/stickers\/[0-9a-f]{36}\.webp$/);
+      expect(SERVED_PATH_RE.test(p)).toBe(true);
+    }
   });
 });

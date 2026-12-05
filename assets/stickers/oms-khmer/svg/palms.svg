@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+<style>.o{stroke:#3b2a20;stroke-width:8;stroke-linejoin:round;stroke-linecap:round}.l{fill:none;stroke-linecap:round;stroke-linejoin:round}</style>
+<filter id="edge" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+<feMorphology in="SourceAlpha" operator="dilate" radius="12" result="d"/>
+<feFlood flood-color="#ffffff"/><feComposite in2="d" operator="in" result="w"/>
+<feGaussianBlur in="d" stdDeviation="6" result="b"/><feOffset in="b" dy="6" result="o"/>
+<feFlood flood-color="#000000" flood-opacity="0.22"/><feComposite in2="o" operator="in" result="s"/>
+<feMerge><feMergeNode in="s"/><feMergeNode in="w"/><feMergeNode in="SourceGraphic"/></feMerge>
+</filter>
+
+</defs>
+<g filter="url(#edge)">
+<circle cx="340" cy="176" r="72" fill="#ffb703"/>
+<path class="o" fill="#7cb342" d="M56 420 Q256 378 456 420 L456 452 Q256 476 56 452 Z"/>
+<path class="l" stroke="#3b2a20" stroke-width="30" d="M318 430 Q321.0 333.0 312 236"/>
+<path class="l" stroke="#8d5a3b" stroke-width="18" d="M318 430 Q321.0 333.0 312 236"/>
+<path class="l" stroke="#5d3a24" stroke-width="5" d="M312 382 L328 378"/>
+<path class="l" stroke="#5d3a24" stroke-width="5" d="M311 343 L327 340"/>
+<path class="l" stroke="#5d3a24" stroke-width="5" d="M310 304 L326 301"/>
+<polygon class="o" fill="#2e7d32" points="312.0,170.0 319.2,196.0 336.4,175.2 332.5,201.8 356.6,189.9 342.1,212.6 369.1,211.5 346.6,226.4 371.7,236.3 345.1,240.8 364.0,260.0 337.9,253.3 347.3,278.5 326.2,261.8 324.5,288.7 312.0,264.8 299.5,288.7 297.8,261.8 276.7,278.5 286.1,253.3 260.0,260.0 278.9,240.8 252.3,236.3 277.4,226.4 254.9,211.5 281.9,212.6 267.4,189.9 291.5,201.8 287.6,175.2 304.8,196.0"/>
+<circle cx="312" cy="230" r="30" fill="#43a047"/>
+<circle class="o" style="stroke-width:4" cx="300" cy="260" r="11" fill="#5d4037"/>
+<circle class="o" style="stroke-width:4" cx="320" cy="262" r="11" fill="#5d4037"/>
+<circle class="o" style="stroke-width:4" cx="310" cy="274" r="11" fill="#5d4037"/>
+<path class="l" stroke="#3b2a20" stroke-width="30" d="M196 436 Q211.0 300.0 214 164"/>
+<path class="l" stroke="#8d5a3b" stroke-width="18" d="M196 436 Q211.0 300.0 214 164"/>
+<path class="l" stroke="#5d3a24" stroke-width="5" d="M196 368 L212 365"/>
+<path class="l" stroke="#5d3a24" stroke-width="5" d="M200 314 L216 311"/>
+<path class="l" stroke="#5d3a24" stroke-width="5" d="M204 259 L220 256"/>
+<polygon class="o" fill="#2e7d32" points="214.0,80.0 223.4,113.7 245.7,86.7 240.6,121.4 272.0,105.8 253.2,135.4 288.2,133.9 259.0,153.3 291.6,166.2 257.0,172.0 281.5,197.0 247.6,188.3 259.8,221.1 232.4,199.3 230.2,234.3 214.0,203.2 197.8,234.3 195.6,199.3 168.2,221.1 180.4,188.3 146.5,197.0 171.0,172.0 136.4,166.2 169.0,153.3 139.8,133.9 174.8,135.4 156.0,105.8 187.4,121.4 182.3,86.7 204.6,113.7"/>
+<circle cx="214" cy="158" r="39" fill="#43a047"/>
+<circle class="o" style="stroke-width:4" cx="202" cy="188" r="11" fill="#5d4037"/>
+<circle class="o" style="stroke-width:4" cx="222" cy="190" r="11" fill="#5d4037"/>
+<circle class="o" style="stroke-width:4" cx="212" cy="202" r="11" fill="#5d4037"/>
+</g>
+</svg>

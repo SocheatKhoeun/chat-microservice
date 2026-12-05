@@ -1,0 +1,27 @@
+{
+  "pack": {
+    "name_km": "ខ្មែរ OMS",
+    "name_en": "OMS Khmer",
+    "scope": "oms",
+    "cover": "sampeah",
+    "licence": "Original OMS art, drawn as code in draw.py; see PROVENANCE.md"
+  },
+  "stickers": [
+    { "name": "sampeah", "emoji": "🙏", "title_km": "សំពះ អរគុណ", "title_en": "Sampeah, thank you", "keywords_km": "សំពះ អរគុណ ជម្រាបសួរ គោរព", "keywords_en": "sampeah thank you thanks hello greeting respect" },
+    { "name": "lotus", "emoji": "🪷", "title_km": "ផ្កាឈូក", "title_en": "Lotus", "keywords_km": "ផ្កាឈូក ផ្កា ស្ងប់ ពរ", "keywords_en": "lotus flower calm blessing" },
+    { "name": "palms", "emoji": "🌴", "title_km": "ដើមត្នោត", "title_en": "Sugar palms", "keywords_km": "ដើមត្នោត ស្រុកស្រែ ថ្ងៃ ធម្មជាតិ", "keywords_en": "sugar palm tree countryside sun nature" },
+    { "name": "tuktuk", "emoji": "🛺", "title_km": "កំពុងមក", "title_en": "On my way", "keywords_km": "រ៉ឺម៉ក កំពុងមក ធ្វើដំណើរ ឆាប់", "keywords_en": "tuk tuk on my way coming travel soon" },
+    { "name": "coffee", "emoji": "🧋", "title_km": "កាហ្វេទឹកកក", "title_en": "Iced coffee", "keywords_km": "កាហ្វេ ទឹកកក សម្រាក ភេសជ្ជៈ", "keywords_en": "iced coffee drink break" },
+    { "name": "mango", "emoji": "🥭", "title_km": "ស្វាយទុំ", "title_en": "Ripe mango", "keywords_km": "ស្វាយ ផ្លែឈើ ផ្អែម", "keywords_en": "mango fruit sweet" },
+    { "name": "rice", "emoji": "🌾", "title_km": "ស្រូវទុំ", "title_en": "Rice harvest", "keywords_km": "ស្រូវ ច្រូតកាត់ ស្រែ សម្បូរ", "keywords_en": "rice harvest paddy plenty" },
+    { "name": "buffalo", "emoji": "🐃", "title_km": "ក្របី", "title_en": "Water buffalo", "keywords_km": "ក្របី ខំប្រឹង រឹងមាំ ស្រែ", "keywords_en": "water buffalo hard work strong farm" },
+    { "name": "boat", "emoji": "🚣", "title_km": "ប្រណាំងទូក", "title_en": "Boat race", "keywords_km": "ទូក ប្រណាំង ក្រុម រួមគ្នា បុណ្យអុំទូក", "keywords_en": "boat race team together water festival" },
+    { "name": "krama", "emoji": "🧣", "title_km": "ក្រមា", "title_en": "Krama", "keywords_km": "ក្រមា ក្រណាត់ ខ្មែរ", "keywords_en": "krama scarf cloth khmer" },
+    { "name": "fireworks", "emoji": "🎆", "title_km": "អបអរ", "title_en": "Celebrate", "keywords_km": "អបអរ កាំជ្រួច សាទរ បុណ្យ", "keywords_en": "celebrate fireworks congratulations festival" },
+    { "name": "bowl", "emoji": "🍚", "title_km": "ញ៉ាំបាយហើយឬនៅ", "title_en": "Have you eaten?", "keywords_km": "ញ៉ាំបាយ បាយ អាហារ ថ្ងៃត្រង់", "keywords_en": "have you eaten rice meal lunch" },
+    { "name": "sunrise", "emoji": "🌅", "title_km": "អរុណសួស្តី", "title_en": "Good morning", "keywords_km": "អរុណសួស្តី ព្រឹក ថ្ងៃរះ", "keywords_en": "good morning sunrise" },
+    { "name": "night", "emoji": "🌙", "title_km": "រាត្រីសួស្តី", "title_en": "Good night", "keywords_km": "រាត្រីសួស្តី យប់ ព្រះច័ន្ទ ផ្ទះ", "keywords_en": "good night moon home" },
+    { "name": "thumbs", "emoji": "👍", "title_km": "ល្អណាស់", "title_en": "Great", "keywords_km": "ល្អ យល់ព្រម បាទ ចាស", "keywords_en": "great ok yes agree like" },
+    { "name": "heart", "emoji": "❤️", "title_km": "ស្រឡាញ់", "title_en": "With love", "keywords_km": "ស្រឡាញ់ បេះដូង អរគុណច្រើន", "keywords_en": "love heart thanks a lot" }
+  ]
+}

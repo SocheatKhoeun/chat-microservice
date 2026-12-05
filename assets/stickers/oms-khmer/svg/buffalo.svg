@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+<style>.o{stroke:#3b2a20;stroke-width:8;stroke-linejoin:round;stroke-linecap:round}.l{fill:none;stroke-linecap:round;stroke-linejoin:round}</style>
+<filter id="edge" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+<feMorphology in="SourceAlpha" operator="dilate" radius="12" result="d"/>
+<feFlood flood-color="#ffffff"/><feComposite in2="d" operator="in" result="w"/>
+<feGaussianBlur in="d" stdDeviation="6" result="b"/><feOffset in="b" dy="6" result="o"/>
+<feFlood flood-color="#000000" flood-opacity="0.22"/><feComposite in2="o" operator="in" result="s"/>
+<feMerge><feMergeNode in="s"/><feMergeNode in="w"/><feMergeNode in="SourceGraphic"/></feMerge>
+</filter>
+
+</defs>
+<g filter="url(#edge)">
+<path class="o" fill="#eceff1" d="M170 196 C78 196 44 124 86 70 C100 128 146 160 206 166 Z"/>
+<path class="o" fill="#eceff1" d="M 342 196 C 434 196 468 124 426 70 C 412 128 366 160 306 166 Z"/>
+<ellipse class="o" cx="160" cy="228" rx="42" ry="20" fill="#546e7a" transform="rotate(-18 160 228)"/>
+<ellipse class="o" cx="352" cy="228" rx="42" ry="20" fill="#546e7a" transform="rotate(18 352 228)"/>
+<path class="o" fill="#607d8b" d="M182 160 C204 136 308 136 330 160 C360 204 350 300 332 360 C320 404 192 404 180 360 C162 300 152 204 182 160 Z"/>
+<path class="o" fill="#546e7a" d="M220 150 C236 126 276 126 292 150 C276 166 236 166 220 150 Z"/>
+<ellipse class="o" cx="256" cy="372" rx="72" ry="48" fill="#90a4ae"/>
+<ellipse cx="232" cy="374" rx="9" ry="13" fill="#37474f"/><ellipse cx="280" cy="374" rx="9" ry="13" fill="#37474f"/>
+<circle cx="216" cy="262" r="15" fill="#263238"/><circle cx="221" cy="256" r="5" fill="#ffffff"/>
+<circle cx="296" cy="262" r="15" fill="#263238"/><circle cx="301" cy="256" r="5" fill="#ffffff"/>
+<path class="l" stroke="#263238" stroke-width="8" d="M196 246 L232 236 M316 246 L280 236"/>
+<path class="l" stroke="#b0bec5" stroke-width="9" d="M178 418 Q160 438 140 432"/>
+<path class="l" stroke="#b0bec5" stroke-width="9" d="M334 418 Q352 438 372 432"/>
+</g>
+</svg>

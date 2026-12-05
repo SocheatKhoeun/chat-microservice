@@ -214,7 +214,15 @@ describe('file tickets', () => {
   });
   it('served paths and CHAT_PUBLIC_URL rules', () => {
     expect(SERVED_PATH_RE.test('/images/abc-123.jpg')).toBe(true);
+    // t3-stickers S4: stored base64url sticker names may start with "-" or "_" (the krama sticker 404 on local)
     for (const p of [
+      '/stickers/-LRalo6CmjUlk_R-VunuFLZ2.webp',
+      '/stickers/_abc.png',
+    ])
+      expect(SERVED_PATH_RE.test(p)).toBe(true);
+    for (const p of [
+      '/stickers/..',
+      '/stickers/.x.webp',
       '/images/../x',
       '/etc/passwd',
       '/images/a/b.jpg',

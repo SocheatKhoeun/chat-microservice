@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+<style>.o{stroke:#3b2a20;stroke-width:8;stroke-linejoin:round;stroke-linecap:round}.l{fill:none;stroke-linecap:round;stroke-linejoin:round}</style>
+<filter id="edge" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+<feMorphology in="SourceAlpha" operator="dilate" radius="12" result="d"/>
+<feFlood flood-color="#ffffff"/><feComposite in2="d" operator="in" result="w"/>
+<feGaussianBlur in="d" stdDeviation="6" result="b"/><feOffset in="b" dy="6" result="o"/>
+<feFlood flood-color="#000000" flood-opacity="0.22"/><feComposite in2="o" operator="in" result="s"/>
+<feMerge><feMergeNode in="s"/><feMergeNode in="w"/><feMergeNode in="SourceGraphic"/></feMerge>
+</filter>
+
+</defs>
+<g filter="url(#edge)">
+<path class="o" fill="#e53935" d="M256 432 C180 372 88 312 88 210 C88 140 150 98 202 110 C232 116 248 136 256 156 C264 136 280 116 310 110 C362 98 424 140 424 210 C424 312 332 372 256 432 Z"/>
+<path class="l" stroke="#ffffff" stroke-opacity="0.5" stroke-width="14" d="M128 206 C128 168 156 144 186 144"/>
+<path class="o" style="stroke-width:5" fill="#f8bbd0" d="M256 330 C226 326 206 304 208 280 C232 282 250 300 256 330 Z"/>
+<path class="o" style="stroke-width:5" fill="#f8bbd0" d="M 256 330 C 286 326 306 304 304 280 C 280 282 262 300 256 330 Z"/>
+<path class="o" style="stroke-width:5" fill="#f48fb1" d="M256 330 C240 310 240 270 256 246 C272 270 272 310 256 330 Z"/>
+<polygon class="o" style="stroke-width:5" fill="#fff59d" points="430.0,70.0 436.6,89.4 456.0,96.0 436.6,102.6 430.0,122.0 423.4,102.6 404.0,96.0 423.4,89.4"/>
+<polygon class="o" style="stroke-width:5" fill="#fff59d" points="76.0,374.0 80.6,387.4 94.0,392.0 80.6,396.6 76.0,410.0 71.4,396.6 58.0,392.0 71.4,387.4"/>
+</g>
+</svg>

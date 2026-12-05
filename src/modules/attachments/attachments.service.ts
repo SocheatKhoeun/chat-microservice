@@ -311,7 +311,8 @@ export class AttachmentsService {
         'STORAGE_BUCKET_MISSING',
         'The file storage bucket does not exist!||មិនមាន bucket សម្រាប់ផ្ទុកឯកសារទេ!',
       );
-    const path = `${STICKER_FOLDER}${randomBytes(18).toString('base64url')}.${ext}`;
+    // hex: the name starts with a letter or digit, like every other served file (t3-stickers S4)
+    const path = `${STICKER_FOLDER}${randomBytes(18).toString('hex')}.${ext}`;
     try {
       await this.store(path, bytes, mime, 'inline');
     } catch (error) {
