@@ -1127,14 +1127,13 @@ export class ConversationsService {
     await this.assertUsersExist(newIds);
 
     const joinedAt = new Date();
-    // P4e F10: a former member comes back on their own row (a new row would hit the unique key); flag off: as before
-    const returning = flag
-      ? new Set(
-          conversation.members
-            .filter((m) => newIds.includes(m.user_id) && m.left_at)
-            .map((m) => m.user_id),
-        )
-      : new Set<string>();
+    // A former member comes back on their own row: a new row would hit @@unique([conversation_id, user_id]) (P2002, a
+    // 500 before). A bug fix, so not behind CHAT_GROUP_ADMIN (PM 2026-12-05).
+    const returning = new Set(
+      conversation.members
+        .filter((m) => newIds.includes(m.user_id) && m.left_at)
+        .map((m) => m.user_id),
+    );
     const fresh = newIds.filter((id) => !returning.has(id));
 
     await runWithAdminLog(

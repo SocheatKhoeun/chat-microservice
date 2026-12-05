@@ -309,7 +309,7 @@ describe('P4e F10 adding back', () => {
     const r = await fail(
       c.svc.addGroupMembers('adm', 'g1', {
         member_user_ids: ['b1', 'n1'],
-      } as never),
+      }),
     );
     expect(r.body).toMatchObject({ code: 'USER_BANNED', user_ids: ['b1'] });
     expect(
@@ -318,7 +318,7 @@ describe('P4e F10 adding back', () => {
     const d = conversations(conv);
     await d.svc.addGroupMembers('adm', 'g1', {
       member_user_ids: ['b2', 'n1'],
-    } as never);
+    });
     const tx = d.calls.filter((x) => x.via === 'tx');
     expect(tx.map((x) => x.op)).toEqual([
       'conversation_members.updateMany',
@@ -335,7 +335,7 @@ describe('P4e F10 adding back', () => {
     expect(tx[1].args.data.map((x: any) => x.user_id)).toEqual(['n1']);
   });
 
-  it('flag off: a banned row is not checked (as before)', async () => {
+  it('flag off: a banned row is not checked (as before) and comes back on its own row', async () => {
     const c = conversations(
       g({
         extra: [member(5, 'b1', 'member', { left_at: NOW, banned_at: NOW })],
@@ -343,10 +343,34 @@ describe('P4e F10 adding back', () => {
     );
     await c.svc.addGroupMembers('own', 'g1', {
       member_user_ids: ['b1'],
-    } as never);
+    });
+    const ops = c.calls.map((x) => x.op);
+    expect(ops).toContain('conversation_members.updateMany');
+    expect(ops).not.toContain('conversation_members.createMany');
+  });
+
+  it('flag off: remove -> add back reuses the old row (no duplicate row, no P2002 500); a new member gets a new row', async () => {
+    expect(process.env.CHAT_GROUP_ADMIN).toBeUndefined();
+    const c = conversations(
+      g({ extra: [member(5, 'r1', 'member', { left_at: NOW })] }),
+    );
+    await c.svc.addGroupMembers('own', 'g1', {
+      member_user_ids: ['r1', 'n1'],
+    });
+    const up = c.calls.filter(
+      (x) => x.op === 'conversation_members.updateMany',
+    );
+    const mk = c.calls.filter(
+      (x) => x.op === 'conversation_members.createMany',
+    );
+    expect(up).toHaveLength(1);
+    expect(up[0].args.where.user_id).toEqual({ in: ['r1'] });
+    expect(up[0].args.data).toMatchObject({ left_at: null, role: 'member' });
+    expect(mk).toHaveLength(1);
+    expect(mk[0].args.data.map((x: any) => x.user_id)).toEqual(['n1']);
     expect(
-      c.calls.some((x) => x.op === 'conversation_members.createMany'),
-    ).toBe(true);
+      c.calls.some((x) => x.op === 'conversation_admin_log.createMany'),
+    ).toBe(false);
   });
 });
 
