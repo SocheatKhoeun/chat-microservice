@@ -156,6 +156,13 @@ model conversation_members {
   admin_rights      Int?
   /// P4e F3: who made this member an admin (an admin with add_admins may edit only admins they promoted)
   promoted_by       String?   @db.VarChar(255)
+  /// P4e F10: a restriction: the MEMBER_PERMS bits taken away until restricted_until (null = for good)
+  denied_perms      Int?
+  restricted_until  DateTime?
+  /// P4e F10: banned (out of the group and not to be added back) until banned_until (null = for good)
+  banned_at         DateTime?
+  banned_by         String?   @db.VarChar(255)
+  banned_until      DateTime?
 
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt

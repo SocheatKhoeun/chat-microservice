@@ -538,6 +538,12 @@ export class GroupMemberDto implements Pick<
   })
   rights?: Record<AdminRight, boolean>;
 
+  @ApiPropertyOptional({
+    description:
+      'P4e F10 (CHAT_GROUP_ADMIN=on, the caller an owner/admin): a running restriction. permissions: false = taken away; until null = for good.',
+  })
+  restriction?: { permissions: Record<string, boolean>; until: Date | null };
+
   constructor(
     member: Pick<
       conversation_members,

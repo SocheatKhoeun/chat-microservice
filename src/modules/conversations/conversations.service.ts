@@ -22,9 +22,13 @@ import {
   type AdminRight,
   DEFAULT_ADMIN_RIGHTS,
   type MemberPerm,
+  ALL_MEMBER_PERMS,
   assertCanSendIn,
   assertRightIn,
+  deniedNow,
+  permsView,
   groupAdminEnabled,
+  isBannedNow,
   rightBit,
   rightsOf,
   runWithAdminLog,
@@ -1052,9 +1056,27 @@ export class ConversationsService {
       currentUserId,
     );
 
+    // P4e F10: owner and admins also see who is restricted, what is taken away, and until when
+    const me = conversation.members.find(
+      (m) => m.user_id === currentUserId && !m.left_at,
+    );
+    const showRestrictions =
+      groupAdminEnabled() &&
+      (me?.role === conversation_member_role.owner ||
+        me?.role === conversation_member_role.admin);
+    const now = new Date();
     return conversation.members
       .filter((member) => !member.left_at)
-      .map((member) => new GroupMemberDto(member));
+      .map((member) => {
+        const dto = new GroupMemberDto(member);
+        const denied = showRestrictions ? deniedNow(member, now) : 0;
+        if (denied)
+          dto.restriction = {
+            permissions: permsView(ALL_MEMBER_PERMS & ~denied),
+            until: member.restricted_until ?? null,
+          };
+        return dto;
+      });
   }
 
   async addGroupMembers(
@@ -1085,22 +1107,66 @@ export class ConversationsService {
         'No new members to add!||គ្មានសមាជិកថ្មីត្រូវបន្ថែមទេ!',
       );
 
+    const flag = groupAdminEnabled();
+    // P4e F10: a banned user is not added back until the ban is lifted or runs out
+    const banned = flag
+      ? conversation.members
+          .filter((m) => newIds.includes(m.user_id) && isBannedNow(m))
+          .map((m) => m.user_id)
+      : [];
+    if (banned.length)
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: 'USER_BANNED',
+        user_ids: banned,
+        message:
+          'A banned user cannot be added back!||មិនអាចបន្ថែមអ្នកប្រើប្រាស់ដែលត្រូវបានហាមឃាត់វិញបានទេ!',
+      });
+
     await this.assertAcceptedContacts(currentUserId, newIds);
     await this.assertUsersExist(newIds);
 
     const joinedAt = new Date();
+    // P4e F10: a former member comes back on their own row (a new row would hit the unique key); flag off: as before
+    const returning = flag
+      ? new Set(
+          conversation.members
+            .filter((m) => newIds.includes(m.user_id) && m.left_at)
+            .map((m) => m.user_id),
+        )
+      : new Set<string>();
+    const fresh = newIds.filter((id) => !returning.has(id));
 
     await runWithAdminLog(
       this.prismaService,
-      (db) =>
-        db.conversation_members.createMany({
-          data: newIds.map((user_id) => ({
-            conversation_id: conversation.id,
-            user_id,
-            role: conversation_member_role.member,
-            joined_at: joinedAt,
-          })),
-        }),
+      async (db) => {
+        if (returning.size)
+          await db.conversation_members.updateMany({
+            where: {
+              conversation_id: conversation.id,
+              user_id: { in: [...returning] },
+            },
+            data: {
+              left_at: null,
+              role: conversation_member_role.member,
+              joined_at: joinedAt,
+              admin_rights: null,
+              promoted_by: null,
+              banned_at: null,
+              banned_by: null,
+              banned_until: null,
+            },
+          });
+        if (fresh.length)
+          await db.conversation_members.createMany({
+            data: fresh.map((user_id) => ({
+              conversation_id: conversation.id,
+              user_id,
+              role: conversation_member_role.member,
+              joined_at: joinedAt,
+            })),
+          });
+      },
       () =>
         newIds.map((user_id) => ({
           conversation_id: conversation.id,

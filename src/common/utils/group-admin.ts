@@ -292,3 +292,21 @@ export function mayEmbedLinksIn(
     0
   );
 }
+
+/* ---------- F10: ban and restrict ---------- */
+
+/** A ban or restriction lasts at least 30 s and at most 366 days; null = for good. */
+export const BAN_MIN_MS = 30_000;
+export const BAN_MAX_MS = 366 * 86_400_000;
+
+export type BanFields = {
+  banned_at?: Date | null;
+  banned_until?: Date | null;
+};
+
+export const isBannedNow = (
+  m: BanFields | undefined | null,
+  now: Date = new Date(),
+): boolean =>
+  !!m?.banned_at &&
+  (!m.banned_until || m.banned_until.getTime() > now.getTime());

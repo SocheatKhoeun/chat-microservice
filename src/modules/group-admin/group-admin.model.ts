@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsDefined,
   IsIn,
+  IsISO8601,
   IsInt,
   IsObject,
   IsOptional,
@@ -129,4 +130,50 @@ export class MemberRightsDto {
   @ApiProperty() user_id!: string;
   @ApiProperty() role!: string;
   @ApiProperty() rights!: RightsMap;
+}
+
+/* ---------- F10 ---------- */
+
+export class BanDto {
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    description:
+      'ISO time the ban ends (30 s to 366 days ahead); absent/null = for good.',
+  })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  until?: string | null;
+}
+
+export class RestrictDto {
+  @ApiProperty({
+    type: MemberPermsPatchDto,
+    description:
+      'false = taken away; true or absent = left as the group allows. No false = the restriction is lifted.',
+  })
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => MemberPermsPatchDto)
+  permissions!: MemberPermsPatchDto;
+
+  @ApiPropertyOptional({ nullable: true, type: String })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  until?: string | null;
+}
+
+export class BanViewDto {
+  @ApiProperty() user_id!: string;
+  @ApiProperty({ nullable: true, type: String }) banned_by!: string | null;
+  @ApiProperty() banned_at!: Date;
+  @ApiProperty({ nullable: true, type: Date }) banned_until!: Date | null;
+}
+
+export class RestrictionViewDto {
+  @ApiProperty() user_id!: string;
+  @ApiProperty({ description: 'false = taken away by the restriction.' })
+  permissions!: PermsMap;
+  @ApiProperty({ nullable: true, type: Date }) until!: Date | null;
 }

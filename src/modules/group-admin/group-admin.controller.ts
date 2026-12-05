@@ -1,7 +1,10 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  Post,
   Param,
   Put,
   Query,
@@ -20,8 +23,12 @@ import { OauthJwtGuard } from '../../common/guards/oauth-jwt/oauth-jwt.guard';
 import {
   AdminLogPageDto,
   AdminLogQueryDto,
+  BanDto,
+  BanViewDto,
   GroupAdminViewDto,
   MemberRightsDto,
+  RestrictDto,
+  RestrictionViewDto,
   SetAdminRightsDto,
   SetMemberPermsDto,
 } from './group-admin.model';
@@ -105,6 +112,77 @@ export class GroupAdminController {
       conversationHash,
       userId,
       dto.rights,
+    );
+  }
+
+  @Get(':conversation_hash/bans')
+  @ApiOperation({ summary: 'F10: who is banned now (needs ban_users).' })
+  @ApiOkResponse({ type: BanViewDto, isArray: true })
+  bans(
+    @Req() req: any,
+    @Param('conversation_hash') conversationHash: string,
+  ): Promise<BanViewDto[]> {
+    return this.groupAdmin.listBans(req.user.id, conversationHash);
+  }
+
+  @Post(':conversation_hash/bans/:user_id')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'F10: ban a member or former member (out of the group, not added back until it ends; needs ban_users).',
+  })
+  @ApiOkResponse({ type: BanViewDto })
+  @ApiForbiddenResponse({
+    description:
+      'GROUP_RIGHT_DENIED, BAN_TARGET_DENIED (owner / an admin above you)',
+  })
+  ban(
+    @Req() req: any,
+    @Param('conversation_hash') conversationHash: string,
+    @Param('user_id') userId: string,
+    @Body() dto: BanDto,
+  ): Promise<BanViewDto> {
+    return this.groupAdmin.ban(
+      req.user.id,
+      conversationHash,
+      userId,
+      dto.until,
+    );
+  }
+
+  @Delete(':conversation_hash/bans/:user_id')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'F10: lift a ban (needs ban_users).' })
+  @ApiNotFoundResponse({ description: 'NOT_BANNED' })
+  unban(
+    @Req() req: any,
+    @Param('conversation_hash') conversationHash: string,
+    @Param('user_id') userId: string,
+  ): Promise<void> {
+    return this.groupAdmin.unban(req.user.id, conversationHash, userId);
+  }
+
+  @Put(':conversation_hash/members/:user_id/restriction')
+  @ApiOperation({
+    summary:
+      'F10: take permissions from a plain member until a time; no false key lifts it (needs ban_users).',
+  })
+  @ApiOkResponse({ type: RestrictionViewDto })
+  @ApiForbiddenResponse({
+    description: 'GROUP_RIGHT_DENIED, RESTRICT_TARGET_DENIED',
+  })
+  restriction(
+    @Req() req: any,
+    @Param('conversation_hash') conversationHash: string,
+    @Param('user_id') userId: string,
+    @Body() dto: RestrictDto,
+  ): Promise<RestrictionViewDto> {
+    return this.groupAdmin.restrict(
+      req.user.id,
+      conversationHash,
+      userId,
+      dto.permissions,
+      dto.until,
     );
   }
 }
