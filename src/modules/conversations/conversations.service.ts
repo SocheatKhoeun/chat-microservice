@@ -978,7 +978,11 @@ export class ConversationsService {
       this.chatEventsService.notifyUsers(memberIds, 'group:created', response),
     );
 
-    return response;
+    // B2: the creator's own answer opens the photo through its file ticket (the broadcast keeps the stored path)
+    return new GroupConversationResponseDto(
+      conversation,
+      await this.settingService.getFileBaseUrl(currentUserId),
+    );
   }
 
   async updateGroupInfo(
@@ -1044,7 +1048,11 @@ export class ConversationsService {
       ),
     );
 
-    return response;
+    // B2: as for create, the caller's answer carries its own file ticket
+    return new GroupConversationResponseDto(
+      updated,
+      await this.settingService.getFileBaseUrl(currentUserId),
+    );
   }
 
   async listGroupMembers(
