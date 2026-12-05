@@ -62,6 +62,16 @@ const NOT_FOUND = () =>
   });
 
 /**
+ * Who changes stickers. A chat user (a string: the member routes, role asked from the api), or a web admin through
+ * the api's trusted-client route (t3-platform-admin-officer, CEO Yes (b) 2026-12-05): id "web:<user id>", the role
+ * the api decided from the web session, and the file-ticket viewer that may open that admin's pack images.
+ */
+export type StickerActor = { id: string; role?: StickerRole; viewer?: string };
+type Who = string | StickerActor;
+const actorOf = (who: Who): StickerActor =>
+  typeof who === 'string' ? { id: who } : who;
+
+/**
  * messages-tg-t3-stickers (CEO Yes T3; PM design OK 2026-12-05): OMS packs (platform super admin) and organization
  * packs (their owners/admins). Who is who comes from the api (StickerRoleService), checked here on every call; the
  * organization never comes from a client. Another organization's pack is the same 404 as a pack that does not exist.
@@ -88,9 +98,9 @@ export class StickersService {
     this.audit.log(JSON.stringify({ event, actor, ...fields }));
   }
 
-  /** The api's answer, or 503 (admin actions fail closed). */
-  private async adminRole(userId: string): Promise<StickerRole> {
-    const role = await this.roles.get(userId);
+  /** The api's answer (or the role the api gave with a web admin's call), else 503: admin actions fail closed. */
+  private async adminRole(a: StickerActor): Promise<StickerRole> {
+    const role = a.role ?? (await this.roles.get(a.id));
     if (!role)
       throw new ServiceUnavailableException({
         statusCode: 503,
@@ -99,6 +109,11 @@ export class StickersService {
           'Sticker management is not available right now. Please try again later!||មិនអាចគ្រប់គ្រងស្ទីគ័របានទេពេលនេះ។ សូមព្យាយាមម្ដងទៀតពេលក្រោយ!',
       });
     return role;
+  }
+
+  /** The image URL base for this actor's admin views (the ticket names its viewer). */
+  private fileBase(a: StickerActor) {
+    return this.settings.getFileBaseUrl(a.viewer ?? a.id);
   }
 
   private static manages(
@@ -111,8 +126,8 @@ export class StickersService {
   }
 
   /** A pack this user manages, else 404 (never says whether it exists). */
-  private async managedPack(userId: string, packHash: string) {
-    const role = await this.adminRole(userId);
+  private async managedPack(a: StickerActor, packHash: string) {
+    const role = await this.adminRole(a);
     const pack = await this.prisma.sticker_packs.findUnique({
       where: { hash: packHash },
     });
@@ -253,10 +268,12 @@ export class StickersService {
   // ---------- managers ----------
 
   /** The packs this user manages: the OMS packs (platform super admin) or their organization's (owner/admin). */
-  async adminList(userId: string) {
+  async adminList(who: Who) {
     this.assertOn();
+    const a = actorOf(who);
+    const userId = a.id;
     chatRateLimiter.assert('sticker_list', userId);
-    const role = await this.adminRole(userId);
+    const role = await this.adminRole(a);
     if (!role.platform_admin && !role.org_admin)
       throw new ForbiddenException({
         statusCode: 403,
@@ -275,7 +292,7 @@ export class StickersService {
       },
       orderBy: [{ scope: 'asc' }, { sort: 'asc' }, { id: 'asc' }],
     });
-    const baseUrl = await this.settings.getFileBaseUrl(userId);
+    const baseUrl = await this.fileBase(a);
     return {
       role: {
         platform_admin: role.platform_admin,
@@ -287,10 +304,12 @@ export class StickersService {
     };
   }
 
-  async createPack(userId: string, dto: CreateStickerPackDto) {
+  async createPack(who: Who, dto: CreateStickerPackDto) {
     this.assertOn();
+    const a = actorOf(who);
+    const userId = a.id;
     chatRateLimiter.assert('sticker_admin', userId);
-    const role = await this.adminRole(userId);
+    const role = await this.adminRole(a);
     const allowed =
       dto.scope === 'oms'
         ? role.platform_admin
@@ -336,17 +355,15 @@ export class StickersService {
       scope: pack.scope,
       org: orgId,
     });
-    return this.adminPackView(pack, await this.settings.getFileBaseUrl(userId));
+    return this.adminPackView(pack, await this.fileBase(a));
   }
 
-  async updatePack(
-    userId: string,
-    packHash: string,
-    dto: UpdateStickerPackDto,
-  ) {
+  async updatePack(who: Who, packHash: string, dto: UpdateStickerPackDto) {
     this.assertOn();
+    const a = actorOf(who);
+    const userId = a.id;
     chatRateLimiter.assert('sticker_admin', userId);
-    const { pack } = await this.managedPack(userId, packHash);
+    const { pack } = await this.managedPack(a, packHash);
     const data: Prisma.sticker_packsUpdateInput = { updated_by: userId };
     if (dto.name_km !== undefined) {
       const v = cleanText(dto.name_km, 80);
@@ -387,20 +404,19 @@ export class StickersService {
       pack: pack.hash,
       fields: changed(dto),
     });
-    return this.adminPackView(
-      updated,
-      await this.settings.getFileBaseUrl(userId),
-    );
+    return this.adminPackView(updated, await this.fileBase(a));
   }
 
   /** POST .../stickers (multipart "file" + emoji, keywords_km, keywords_en, sort). */
   async addSticker(
-    userId: string,
+    who: Who,
     packHash: string,
     file: { buffer: Buffer } | undefined,
     fields: Record<string, unknown>,
   ) {
     this.assertOn();
+    const a = actorOf(who);
+    const userId = a.id;
     chatRateLimiter.assert('sticker_admin', userId);
     if (!chatPublicUrl())
       throw new ServiceUnavailableException({
@@ -409,7 +425,7 @@ export class StickersService {
         message:
           'Stickers need chat to serve its own files (CHAT_PUBLIC_URL)!||ស្ទីគ័រត្រូវការឲ្យ chat បម្រើឯកសារដោយខ្លួនឯង (CHAT_PUBLIC_URL)!',
       });
-    const { pack } = await this.managedPack(userId, packHash);
+    const { pack } = await this.managedPack(a, packHash);
     if (pack.archived_at)
       throw err(
         400,
@@ -524,18 +540,15 @@ export class StickersService {
       size: img.bytes.length,
       type: img.mime,
     });
-    return this.adminStickerView(
-      created,
-      await this.settings.getFileBaseUrl(userId),
-    );
+    return this.adminStickerView(created, await this.fileBase(a));
   }
 
   private async managedSticker(
-    userId: string,
+    a: StickerActor,
     packHash: string,
     stickerHash: string,
   ) {
-    const { role, pack } = await this.managedPack(userId, packHash);
+    const { role, pack } = await this.managedPack(a, packHash);
     const sticker = await this.prisma.stickers.findFirst({
       where: { hash: stickerHash, pack_id: pack.id },
     });
@@ -544,15 +557,17 @@ export class StickersService {
   }
 
   async updateSticker(
-    userId: string,
+    who: Who,
     packHash: string,
     stickerHash: string,
     dto: UpdateStickerDto,
   ) {
     this.assertOn();
+    const a = actorOf(who);
+    const userId = a.id;
     chatRateLimiter.assert('sticker_admin', userId);
     const { pack, sticker } = await this.managedSticker(
-      userId,
+      a,
       packHash,
       stickerHash,
     );
@@ -592,22 +607,21 @@ export class StickersService {
       sticker: sticker.hash,
       fields: changed(dto),
     });
-    return this.adminStickerView(
-      updated,
-      await this.settings.getFileBaseUrl(userId),
-    );
+    return this.adminStickerView(updated, await this.fileBase(a));
   }
 
   /** Take a sticker down (or restore it): the platform super admin only, on any pack. */
   async blockSticker(
-    userId: string,
+    who: Who,
     packHash: string,
     stickerHash: string,
     dto: BlockStickerDto,
   ) {
     this.assertOn();
+    const a = actorOf(who);
+    const userId = a.id;
     chatRateLimiter.assert('sticker_admin', userId);
-    const role = await this.adminRole(userId);
+    const role = await this.adminRole(a);
     const pack = role.platform_admin
       ? await this.prisma.sticker_packs.findUnique({
           where: { hash: packHash },
@@ -635,9 +649,6 @@ export class StickersService {
         org: pack.org_id,
       },
     );
-    return this.adminStickerView(
-      updated,
-      await this.settings.getFileBaseUrl(userId),
-    );
+    return this.adminStickerView(updated, await this.fileBase(a));
   }
 }
