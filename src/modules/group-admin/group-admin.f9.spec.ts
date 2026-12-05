@@ -98,7 +98,7 @@ function fakePrisma(conv = group(), opts: { failLog?: boolean } = {}) {
                 emoji: null,
                 is_closed: false,
               };
-            if (name === 'messages' && op === 'findFirst')
+            if (name === 'messages' && op === 'findUnique')
               return {
                 id: 9,
                 hash: 'm1',
