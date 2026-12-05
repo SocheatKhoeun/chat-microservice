@@ -75,6 +75,7 @@ import {
 } from './pdf-thumb';
 import { thumbBase, thumbPathFor } from './thumb-path';
 import { StickerRoleService } from '../../common/services/sticker-role/sticker-role.service';
+import { adminViewer } from '../stickers/sticker-admin-actor';
 
 /** T3: the storage folder of sticker images (served only through the viewer-ticket route, never the bucket URL). */
 export const STICKER_FOLDER = '/stickers/';
@@ -349,6 +350,10 @@ export class AttachmentsService {
     });
     if (!sticker || sticker.blocked_at) return false;
     if (sticker.pack.scope === 'oms') return true;
+    // t3-platform-admin-officer: a web admin's ticket (made by chat for the api's admin route) opens its own org's packs
+    const admin = adminViewer(viewerId);
+    if (admin)
+      return admin.scope === 'org' && admin.org === sticker.pack.org_id;
     const role = await this.stickerRoles?.get(viewerId);
     if (role?.org_id && role.org_id === sticker.pack.org_id) return true;
     const sent = await this.prisma.messages.findFirst({
