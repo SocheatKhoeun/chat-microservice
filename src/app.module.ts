@@ -15,6 +15,7 @@ import { HealthModule } from './modules/health/health.module';
 import { PersonalModule } from './modules/personal/personal.module';
 import { GifsModule } from './modules/gifs/gifs.module';
 import { DisappearingModule } from './modules/disappearing/disappearing.module';
+import { GroupAdminModule } from './modules/group-admin/group-admin.module';
 import { StickersModule } from './modules/stickers/stickers.module';
 import { RequestLogMiddleware } from './common/middleware/request-log.middleware';
 
@@ -37,6 +38,8 @@ import { RequestLogMiddleware } from './common/middleware/request-log.middleware
     GifsModule,
     // T4: disappearing messages (CHAT_DISAPPEARING=on; the expiry job always runs)
     DisappearingModule,
+    // P4e: group admin (CHAT_GROUP_ADMIN=on)
+    GroupAdminModule,
     // messages-tg-t3-stickers (CHAT_STICKERS=on)
     StickersModule,
   ],

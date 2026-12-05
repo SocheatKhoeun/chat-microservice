@@ -19,6 +19,22 @@ import type {
 } from '../../../generated/prisma/client';
 import { Prisma } from '../../../generated/prisma/client';
 import {
+  type AdminRight,
+  DEFAULT_ADMIN_RIGHTS,
+  type MemberPerm,
+  ALL_MEMBER_PERMS,
+  assertCanSendIn,
+  assertRightIn,
+  deniedNow,
+  permsView,
+  groupAdminEnabled,
+  isBannedNow,
+  rightBit,
+  rightsOf,
+  runWithAdminLog,
+  writeAdminLog,
+} from '../../common/utils/group-admin';
+import {
   conversation_member_role,
   conversation_type,
   message_type,
@@ -975,19 +991,47 @@ export class ConversationsService {
       currentUserId,
     );
     this.assertGroupType(conversation);
-    this.assertGroupAdmin(conversation, currentUserId);
+    this.assertGroupRight(
+      conversation,
+      currentUserId,
+      'change_info',
+      'change_info',
+    );
 
-    const updated = await this.prismaService.conversations.update({
-      where: { id: conversation.id },
-      data: {
-        ...(dto.name !== undefined ? { name: dto.name } : {}),
-        ...(dto.description !== undefined
-          ? { description: dto.description }
-          : {}),
-        ...(dto.avatar_url !== undefined ? { avatar_url: dto.avatar_url } : {}),
-      },
-      include: { members: { include: { user: true } } },
-    });
+    const fields = (['name', 'description', 'avatar_url'] as const).filter(
+      (f) => dto[f] !== undefined && dto[f] !== conversation[f],
+    );
+    const updated = await runWithAdminLog(
+      this.prismaService,
+      (db) =>
+        db.conversations.update({
+          where: { id: conversation.id },
+          data: {
+            ...(dto.name !== undefined ? { name: dto.name } : {}),
+            ...(dto.description !== undefined
+              ? { description: dto.description }
+              : {}),
+            ...(dto.avatar_url !== undefined
+              ? { avatar_url: dto.avatar_url }
+              : {}),
+          },
+          include: { members: { include: { user: true } } },
+        }),
+      () =>
+        fields.length
+          ? {
+              conversation_id: conversation.id,
+              actor_id: currentUserId,
+              action: 'info_changed',
+              details: {
+                old: Object.fromEntries(
+                  fields.map((f) => [f, conversation[f] ?? null]),
+                ),
+                new: Object.fromEntries(fields.map((f) => [f, dto[f] ?? null])),
+              },
+            }
+          : null,
+    );
 
     const response = new GroupConversationResponseDto(updated);
 
@@ -1012,9 +1056,27 @@ export class ConversationsService {
       currentUserId,
     );
 
+    // P4e F10: owner and admins also see who is restricted, what is taken away, and until when
+    const me = conversation.members.find(
+      (m) => m.user_id === currentUserId && !m.left_at,
+    );
+    const showRestrictions =
+      groupAdminEnabled() &&
+      (me?.role === conversation_member_role.owner ||
+        me?.role === conversation_member_role.admin);
+    const now = new Date();
     return conversation.members
       .filter((member) => !member.left_at)
-      .map((member) => new GroupMemberDto(member));
+      .map((member) => {
+        const dto = new GroupMemberDto(member);
+        const denied = showRestrictions ? deniedNow(member, now) : 0;
+        if (denied)
+          dto.restriction = {
+            permissions: permsView(ALL_MEMBER_PERMS & ~denied),
+            until: member.restricted_until ?? null,
+          };
+        return dto;
+      });
   }
 
   async addGroupMembers(
@@ -1028,7 +1090,12 @@ export class ConversationsService {
       currentUserId,
     );
     this.assertGroupType(conversation);
-    this.assertGroupAdmin(conversation, currentUserId);
+    this.assertGroupRight(
+      conversation,
+      currentUserId,
+      'invite_users',
+      'invite_users',
+    );
 
     const activeIds = new Set(this.activeMemberIds(conversation));
     const newIds = [...new Set(dto.member_user_ids)].filter(
@@ -1040,19 +1107,74 @@ export class ConversationsService {
         'No new members to add!||គ្មានសមាជិកថ្មីត្រូវបន្ថែមទេ!',
       );
 
+    const flag = groupAdminEnabled();
+    // P4e F10: a banned user is not added back until the ban is lifted or runs out
+    const banned = flag
+      ? conversation.members
+          .filter((m) => newIds.includes(m.user_id) && isBannedNow(m))
+          .map((m) => m.user_id)
+      : [];
+    if (banned.length)
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: 'USER_BANNED',
+        user_ids: banned,
+        message:
+          'A banned user cannot be added back!||មិនអាចបន្ថែមអ្នកប្រើប្រាស់ដែលត្រូវបានហាមឃាត់វិញបានទេ!',
+      });
+
     await this.assertAcceptedContacts(currentUserId, newIds);
     await this.assertUsersExist(newIds);
 
     const joinedAt = new Date();
+    // P4e F10: a former member comes back on their own row (a new row would hit the unique key); flag off: as before
+    const returning = flag
+      ? new Set(
+          conversation.members
+            .filter((m) => newIds.includes(m.user_id) && m.left_at)
+            .map((m) => m.user_id),
+        )
+      : new Set<string>();
+    const fresh = newIds.filter((id) => !returning.has(id));
 
-    await this.prismaService.conversation_members.createMany({
-      data: newIds.map((user_id) => ({
-        conversation_id: conversation.id,
-        user_id,
-        role: conversation_member_role.member,
-        joined_at: joinedAt,
-      })),
-    });
+    await runWithAdminLog(
+      this.prismaService,
+      async (db) => {
+        if (returning.size)
+          await db.conversation_members.updateMany({
+            where: {
+              conversation_id: conversation.id,
+              user_id: { in: [...returning] },
+            },
+            data: {
+              left_at: null,
+              role: conversation_member_role.member,
+              joined_at: joinedAt,
+              admin_rights: null,
+              promoted_by: null,
+              banned_at: null,
+              banned_by: null,
+              banned_until: null,
+            },
+          });
+        if (fresh.length)
+          await db.conversation_members.createMany({
+            data: fresh.map((user_id) => ({
+              conversation_id: conversation.id,
+              user_id,
+              role: conversation_member_role.member,
+              joined_at: joinedAt,
+            })),
+          });
+      },
+      () =>
+        newIds.map((user_id) => ({
+          conversation_id: conversation.id,
+          actor_id: currentUserId,
+          action: 'member_added' as const,
+          target_user_id: user_id,
+        })),
+    );
 
     const existingMembers = conversation.members
       .filter((member) => !member.left_at)
@@ -1106,7 +1228,7 @@ export class ConversationsService {
     const isSelf = targetUserId === currentUserId;
 
     if (!isSelf) {
-      this.assertGroupAdmin(conversation, currentUserId);
+      this.assertGroupRight(conversation, currentUserId, 'ban_users');
 
       if (targetMember.role === conversation_member_role.owner)
         throw new ForbiddenException(
@@ -1151,6 +1273,36 @@ export class ConversationsService {
           where: { id: successor.id },
           data: { role: conversation_member_role.owner },
         });
+
+      // P4e F9: a removal by an admin, and an owner handed on, go in the admin log (a member leaving does not)
+      if (groupAdminEnabled())
+        await writeAdminLog(tx, [
+          ...(isSelf
+            ? []
+            : [
+                {
+                  conversation_id: conversation.id,
+                  actor_id: currentUserId,
+                  action: 'member_removed' as const,
+                  target_user_id: targetUserId,
+                },
+              ]),
+          ...(successor
+            ? [
+                {
+                  conversation_id: conversation.id,
+                  actor_id: currentUserId,
+                  action: 'role_changed' as const,
+                  target_user_id: successor.user_id,
+                  details: {
+                    old: successor.role,
+                    new: conversation_member_role.owner,
+                    reason: 'owner_left',
+                  },
+                },
+              ]
+            : []),
+        ]);
     });
 
     // sec P3 #2: out of the room before anything else is broadcast there
@@ -1204,8 +1356,14 @@ export class ConversationsService {
     const actingMember = conversation.members.find(
       (member) => member.user_id === currentUserId && !member.left_at,
     );
+    const flag = groupAdminEnabled();
+    const isOwner = actingMember?.role === conversation_member_role.owner;
+    // P4e F3: an admin with add_admins may make admins too (and undo the ones they made)
+    const canPromote =
+      isOwner ||
+      (flag && (rightsOf(actingMember) & rightBit('add_admins')) !== 0);
 
-    if (actingMember?.role !== conversation_member_role.owner)
+    if (!canPromote)
       throw new ForbiddenException(
         'Only the group owner can change member roles!||មានតែម្ចាស់ក្រុមទេដែលអាចផ្លាស់ប្តូរតួនាទីសមាជិកបាន!',
       );
@@ -1224,11 +1382,65 @@ export class ConversationsService {
         'That user is not a member of this group!||អ្នកប្រើប្រាស់នេះមិនមែនជាសមាជិកនៃក្រុមនេះទេ!',
       );
 
-    const updated = await this.prismaService.conversation_members.update({
-      where: { id: targetMember.id },
-      data: { role: dto.role },
-      include: { user: true },
-    });
+    // P4e F3: one owner only (the owner leaving hands the group on); this route never makes a second one
+    if (flag && dto.role === conversation_member_role.owner)
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: 'ROLE_OWNER_DENIED',
+        message:
+          'A member cannot be made the owner here!||មិនអាចតែងតាំងសមាជិកជាម្ចាស់ក្រុមនៅទីនេះបានទេ!',
+      });
+
+    if (
+      flag &&
+      !isOwner &&
+      (targetMember.role === conversation_member_role.owner ||
+        (targetMember.role === conversation_member_role.admin &&
+          targetMember.promoted_by !== currentUserId))
+    )
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: 'ROLE_TARGET_DENIED',
+        message:
+          'You can only change admins you promoted!||អ្នកអាចផ្លាស់ប្តូរបានតែអ្នកគ្រប់គ្រងដែលអ្នកបានតែងតាំងប៉ុណ្ណោះ!',
+      });
+
+    const becomesAdmin =
+      dto.role === conversation_member_role.admin &&
+      targetMember.role !== conversation_member_role.admin;
+    const rightsData = !flag
+      ? {}
+      : becomesAdmin
+        ? {
+            promoted_by: currentUserId,
+            // an admin hands on only rights they hold themselves
+            admin_rights: isOwner
+              ? null
+              : DEFAULT_ADMIN_RIGHTS & rightsOf(actingMember),
+          }
+        : dto.role !== conversation_member_role.admin
+          ? { promoted_by: null, admin_rights: null }
+          : {};
+
+    const updated = await runWithAdminLog(
+      this.prismaService,
+      (db) =>
+        db.conversation_members.update({
+          where: { id: targetMember.id },
+          data: { role: dto.role, ...rightsData },
+          include: { user: true },
+        }),
+      () =>
+        targetMember.role === dto.role
+          ? null
+          : {
+              conversation_id: conversation.id,
+              actor_id: currentUserId,
+              action: 'role_changed',
+              target_user_id: targetUserId,
+              details: { old: targetMember.role, new: dto.role },
+            },
+    );
 
     this.chatEventsService.safeBroadcast(() =>
       this.chatEventsService.broadcastToConversation(
@@ -1423,6 +1635,30 @@ export class ConversationsService {
       throw new ForbiddenException(
         'Only a group owner or admin can do this!||មានតែម្ចាស់ក្រុម ឬអ្នកគ្រប់គ្រងទេដែលអាចធ្វើវាបាន!',
       );
+  }
+
+  /**
+   * P4e F3: may this member do it? An admin right, or (for change_info, invite_users, pin_messages) a member
+   * permission of the group. CHAT_GROUP_ADMIN off: the check from before (owner or admin).
+   */
+  assertGroupRight(
+    conversation: ConversationWithMembers,
+    userId: string,
+    right: AdminRight,
+    memberPerm?: MemberPerm,
+  ): void {
+    if (!groupAdminEnabled())
+      return this.assertGroupAdmin(conversation, userId);
+    assertRightIn(conversation, userId, right, memberPerm);
+  }
+
+  /** P4e F3: see assertCanSendIn (kept here for callers that hold this service). */
+  assertCanSend(
+    conversation: ConversationWithMembers,
+    userId: string,
+    needs: MemberPerm[],
+  ): void {
+    assertCanSendIn(conversation, userId, needs);
   }
 
   private findOwnerSuccessor(

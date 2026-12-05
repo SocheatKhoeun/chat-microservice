@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ChatEventsService } from '../../common/services/chat-events/chat-events.service';
 import { generateHash } from '../../common/utils/generate-hash.util';
+import { runWithAdminLog } from '../../common/utils/group-admin';
 import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
 import { ConversationsService } from '../conversations/conversations.service';
@@ -117,17 +118,31 @@ export class TopicsService {
       currentUserId,
     );
     this.conversationsService.assertGroupType(conversation);
-    this.conversationsService.assertGroupAdmin(conversation, currentUserId);
+    this.conversationsService.assertGroupRight(
+      conversation,
+      currentUserId,
+      'manage_topics',
+    );
 
-    const topic = await this.prismaService.conversation_topics.create({
-      data: {
-        hash: generateHash(),
+    const topic = await runWithAdminLog(
+      this.prismaService,
+      (db) =>
+        db.conversation_topics.create({
+          data: {
+            hash: generateHash(),
+            conversation_id: conversation.id,
+            name: dto.name,
+            emoji: dto.emoji ?? null,
+            created_by: currentUserId,
+          },
+        }),
+      (t) => ({
         conversation_id: conversation.id,
-        name: dto.name,
-        emoji: dto.emoji ?? null,
-        created_by: currentUserId,
-      },
-    });
+        actor_id: currentUserId,
+        action: 'topic_created',
+        details: { topic_hash: t.hash, name: t.name },
+      }),
+    );
 
     const response = new TopicDto(topic, null, 0);
     this.broadcast(conversation, 'topic:created', {
@@ -148,13 +163,35 @@ export class TopicsService {
       currentUserId,
     );
     this.conversationsService.assertGroupType(conversation);
-    this.conversationsService.assertGroupAdmin(conversation, currentUserId);
+    this.conversationsService.assertGroupRight(
+      conversation,
+      currentUserId,
+      'manage_topics',
+    );
     const topic = await this.findActiveTopic(conversation.id, topicHash);
 
-    const updated = await this.prismaService.conversation_topics.update({
-      where: { id: topic.id },
-      data: { name: dto.name, emoji: dto.emoji, is_closed: dto.is_closed },
-    });
+    const updated = await runWithAdminLog(
+      this.prismaService,
+      (db) =>
+        db.conversation_topics.update({
+          where: { id: topic.id },
+          data: { name: dto.name, emoji: dto.emoji, is_closed: dto.is_closed },
+        }),
+      (u) => ({
+        conversation_id: conversation.id,
+        actor_id: currentUserId,
+        action: 'topic_updated',
+        details: {
+          topic_hash: topic.hash,
+          old: {
+            name: topic.name,
+            emoji: topic.emoji,
+            is_closed: topic.is_closed,
+          },
+          new: { name: u.name, emoji: u.emoji, is_closed: u.is_closed },
+        },
+      }),
+    );
 
     const response = new TopicDto(updated, null, 0);
     this.broadcast(conversation, 'topic:updated', {
@@ -175,13 +212,27 @@ export class TopicsService {
       currentUserId,
     );
     this.conversationsService.assertGroupType(conversation);
-    this.conversationsService.assertGroupAdmin(conversation, currentUserId);
+    this.conversationsService.assertGroupRight(
+      conversation,
+      currentUserId,
+      'manage_topics',
+    );
     const topic = await this.findActiveTopic(conversation.id, topicHash);
 
-    await this.prismaService.conversation_topics.update({
-      where: { id: topic.id },
-      data: { status: 0 },
-    });
+    await runWithAdminLog(
+      this.prismaService,
+      (db) =>
+        db.conversation_topics.update({
+          where: { id: topic.id },
+          data: { status: 0 },
+        }),
+      () => ({
+        conversation_id: conversation.id,
+        actor_id: currentUserId,
+        action: 'topic_deleted',
+        details: { topic_hash: topic.hash, name: topic.name },
+      }),
+    );
 
     this.broadcast(conversation, 'topic:deleted', {
       conversation_hash: conversation.hash,

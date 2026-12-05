@@ -108,6 +108,12 @@ model conversations {
   disappear_set_by  String?   @db.VarChar(255)
   disappear_set_at  DateTime?
 
+  /// P4e F3 (CHAT_GROUP_ADMIN=on): what plain members may do, a bit mask of MEMBER_PERMS (null = the default:
+  /// send everything and pin; no invite, no info change)
+  member_perms Int?
+  /// P4e F5: slow mode, seconds a plain member waits between sends (null/0 = off)
+  slow_mode_s Int?
+
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
 
@@ -123,6 +129,8 @@ model conversations {
   drafts conversation_drafts[]
   /// P3h E3: who cleared or deleted this chat, when, and up to which message (audit; never content)
   clears conversation_clears[]
+  /// P4e F9: what the group's owner and admins did (CHAT_GROUP_ADMIN=on; never message text)
+  admin_log conversation_admin_log[]
 
   @@map("conversations")
 }
@@ -146,6 +154,19 @@ model conversation_members {
   marked_unread_at  DateTime?
   /// P3h E3: "delete chat" for this member: left out of their chat list until a newer message arrives
   hidden_at         DateTime?
+  /// P4e F3: an admin's rights, a bit mask of ADMIN_RIGHTS (null = the default: all but add_admins)
+  admin_rights      Int?
+  /// P4e F3: who made this member an admin (an admin with add_admins may edit only admins they promoted)
+  promoted_by       String?   @db.VarChar(255)
+  /// P4e F10: a restriction: the MEMBER_PERMS bits taken away until restricted_until (null = for good)
+  denied_perms      Int?
+  restricted_until  DateTime?
+  /// P4e F10: banned (out of the group and not to be added back) until banned_until (null = for good)
+  banned_at         DateTime?
+  banned_by         String?   @db.VarChar(255)
+  banned_until      DateTime?
+  /// P4e F5: this member's last send, for slow mode
+  last_sent_at      DateTime?
 
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
@@ -690,4 +711,25 @@ model stickers {
 
   @@unique([pack_id, sha256])
   @@index([pack_id, archived_at])
+}
+
+/// P4e F9 (messages-telegram, CHAT_GROUP_ADMIN=on): the group's admin log ("recent actions"). One row per admin
+/// action, written in the same transaction as the action. details holds ids and old/new values only, never message
+/// text. Rows go with their conversation (cascade); nothing else deletes them.
+model conversation_admin_log {
+  id              Int      @id @default(autoincrement())
+  conversation_id Int
+  actor_id        String   @db.VarChar(255)
+  /// info_changed | member_added | member_removed | role_changed | admin_rights_changed | permissions_changed |
+  /// member_banned | member_unbanned | member_restricted | slow_mode_changed | message_deleted | message_pinned |
+  /// message_unpinned | topic_created | topic_updated | topic_deleted
+  action          String   @db.VarChar(32)
+  target_user_id  String?  @db.VarChar(255)
+  details         Json?
+  created_at      DateTime @default(now())
+
+  conversation conversations @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+
+  @@index([conversation_id, id])
+  @@map("conversation_admin_log")
 }
