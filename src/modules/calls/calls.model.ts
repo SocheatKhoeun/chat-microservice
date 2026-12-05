@@ -1,6 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, Max, Min } from 'class-validator';
+import {
+  IsISO8601,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  Min,
+} from 'class-validator';
+import { callsC1On } from '../../common/utils/calls-flag.util';
 import type {
   call_participants,
   calls,
@@ -9,6 +18,7 @@ import {
   call_participant_status,
   call_status,
   call_type,
+  conversation_type,
 } from '../../../generated/prisma/enums';
 
 export class CallParticipantDto implements Pick<
@@ -107,6 +117,12 @@ export class CallResponseDto implements Pick<
   @ApiProperty({ type: [CallParticipantDto] })
   participants: CallParticipantDto[];
 
+  @ApiPropertyOptional({
+    description:
+      'Calls C1 (CHAT_CALLS=on only): the hash of the conversation this call is in. Absent while the flag is off.',
+  })
+  conversation_hash?: string;
+
   constructor(
     call: Pick<
       calls,
@@ -124,6 +140,7 @@ export class CallResponseDto implements Pick<
         call_participants,
         'user_id' | 'status' | 'joined_at' | 'left_at'
       >[];
+      conversation?: { hash: string } | null;
     },
   ) {
     this.id = call.id;
@@ -138,6 +155,9 @@ export class CallResponseDto implements Pick<
     this.participants = call.participants.map(
       (participant) => new CallParticipantDto(participant),
     );
+    // calls C1: an optional field, only with the server flag on (off = the payload the installed app knows)
+    if (callsC1On() && call.conversation?.hash)
+      this.conversation_hash = call.conversation.hash;
   }
 }
 
@@ -216,6 +236,108 @@ export class CallListResponseDto {
   next_cursor: number | null;
 
   constructor(input: { data: CallResponseDto[]; next_cursor: number | null }) {
+    this.data = input.data;
+    this.next_cursor = input.next_cursor;
+  }
+}
+
+/** Calls C1 audit read (trusted client): which calls, by start time [from, to), newest first. */
+export class AuditCallsQueryDto {
+  @ApiPropertyOptional({
+    description:
+      'Start of the window (ISO 8601). Default: 30 days before `to`.',
+  })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  from?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'End of the window (ISO 8601, exclusive). Default: now. At most 366 days after `from`.',
+  })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  to?: string;
+
+  @ApiPropertyOptional({ description: 'Only calls this user took part in.' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,64}$/)
+  user_id?: string;
+
+  @ApiPropertyOptional({ description: 'Calls older than this call id.' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  cursor?: number;
+
+  @ApiPropertyOptional({ default: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
+/** One call as metadata: who, type, outcome and times. Never media, SDP or message text. */
+export class AuditCallDto {
+  @ApiProperty() id: number;
+  @ApiPropertyOptional({ type: String, nullable: true }) hash: string | null;
+  @ApiProperty({ enum: call_type, nullable: true }) type: call_type | null;
+  @ApiProperty({ enum: call_status, nullable: true })
+  status: call_status | null;
+  @ApiProperty({ enum: ['direct', 'group'] })
+  conversation_type: 'direct' | 'group';
+  @ApiProperty() caller_id: string;
+  @ApiPropertyOptional({ type: Date, nullable: true })
+  started_at: Date | null;
+  @ApiPropertyOptional({ type: Date, nullable: true })
+  answered_at: Date | null;
+  @ApiPropertyOptional({ type: Date, nullable: true })
+  ended_at: Date | null;
+  @ApiProperty({
+    description:
+      'Talk time in seconds (answered to ended), 0 if never answered.',
+  })
+  duration_s: number;
+  @ApiProperty({ type: [CallParticipantDto] })
+  participants: CallParticipantDto[];
+
+  constructor(
+    call: ConstructorParameters<typeof CallResponseDto>[0] & {
+      conversation?: { type: conversation_type | null } | null;
+    },
+  ) {
+    this.id = call.id;
+    this.hash = call.hash;
+    this.type = call.type;
+    this.status = call.status;
+    this.conversation_type =
+      call.conversation?.type === conversation_type.group ? 'group' : 'direct';
+    this.caller_id = call.caller_id;
+    this.started_at = call.started_at;
+    this.answered_at = call.answered_at;
+    this.ended_at = call.ended_at;
+    this.duration_s =
+      call.answered_at && call.ended_at
+        ? Math.max(
+            0,
+            Math.round(
+              (call.ended_at.getTime() - call.answered_at.getTime()) / 1000,
+            ),
+          )
+        : 0;
+    this.participants = call.participants.map((p) => new CallParticipantDto(p));
+  }
+}
+
+export class AuditCallListDto {
+  @ApiProperty({ type: [AuditCallDto] }) data: AuditCallDto[];
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  next_cursor: number | null;
+  constructor(input: { data: AuditCallDto[]; next_cursor: number | null }) {
     this.data = input.data;
     this.next_cursor = input.next_cursor;
   }

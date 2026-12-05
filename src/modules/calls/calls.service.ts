@@ -6,6 +6,7 @@ import {
   Logger,
   NotFoundException,
   OnModuleDestroy,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
@@ -18,10 +19,17 @@ import {
   conversation_type,
 } from '../../../generated/prisma/enums';
 import { chatRateLimiter } from '../../common/services/rate-limit/rate-limit';
-import { callsHardeningOn } from '../../common/utils/calls-flag.util';
+import {
+  callsC1On,
+  callsHardeningOn,
+} from '../../common/utils/calls-flag.util';
+import { CallMissedService } from '../../common/services/call-missed/call-missed.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { ConversationsService } from '../conversations/conversations.service';
 import {
+  AuditCallDto,
+  AuditCallListDto,
+  AuditCallsQueryDto,
   CallListResponseDto,
   CallResponseDto,
   IceServerDto,
@@ -29,7 +37,20 @@ import {
   TurnCredentialsResponseDto,
 } from './calls.model';
 
-const callInclude = { participants: true } as const;
+// calls C1: the conversation's hash rides along (read only when CHAT_CALLS=on, see CallResponseDto)
+const callInclude = {
+  participants: true,
+  conversation: { select: { hash: true, type: true } },
+} as const;
+
+/** Calls C1 audit read: at most this many days per query (12 months of call metadata are kept, study D3). */
+export const AUDIT_MAX_DAYS = 366;
+const DAY_MS = 86_400_000;
+type CallWithParts = {
+  participants: { user_id: string; status: call_participant_status | null }[];
+  conversation?: { hash: string; type: conversation_type | null } | null;
+};
+
 const liveParticipationWhere = (userId: string) => ({
   user_id: userId,
   status: {
@@ -74,6 +95,7 @@ export class CallsService implements OnModuleDestroy {
     private readonly chatEventsService: ChatEventsService,
     private readonly settingService: SettingService,
     private readonly blocksService: BlocksService,
+    @Optional() private readonly callMissed?: CallMissedService,
   ) {}
 
   onModuleDestroy(): void {
@@ -272,6 +294,7 @@ export class CallsService implements OnModuleDestroy {
       data: { status: call_status.missed, ended_at: now },
     });
     if (!count) return false;
+    const before = await this.reload(callId);
     await this.prismaService.$transaction([
       this.prismaService.call_participants.updateMany({
         where: {
@@ -297,7 +320,55 @@ export class CallsService implements OnModuleDestroy {
       status: updated.status,
       ended_at: updated.ended_at,
     });
+    this.noticeMissed(before, updated);
     return true;
+  }
+
+  /**
+   * Calls C1 (CHAT_CALLS=on): the invitees who were still invited/ringing in `before` and are `missed` in `after` get
+   * one missed-call notice through the OMS api (the bell). Never the caller; fire and forget, never throws.
+   */
+  private noticeMissed(
+    before: CallWithParts,
+    after: CallWithParts & {
+      hash: string | null;
+      caller_id: string;
+      type: call_type | null;
+      ended_at: Date | null;
+    },
+  ): void {
+    if (!callsC1On() || !this.callMissed) return;
+    const pending = new Set(
+      before.participants
+        .filter(
+          (p) =>
+            p.status === call_participant_status.invited ||
+            p.status === call_participant_status.ringing,
+        )
+        .map((p) => p.user_id),
+    );
+    const userIds = after.participants
+      .filter(
+        (p) =>
+          p.user_id !== after.caller_id &&
+          pending.has(p.user_id) &&
+          p.status === call_participant_status.missed,
+      )
+      .map((p) => p.user_id);
+    const conv = after.conversation;
+    if (!userIds.length || !after.hash || !conv?.hash) return;
+    void this.callMissed
+      .send({
+        call_hash: after.hash,
+        conversation_hash: conv.hash,
+        conversation_type:
+          conv.type === conversation_type.group ? 'group' : 'direct',
+        caller_id: after.caller_id,
+        user_ids: userIds,
+        type: after.type === call_type.video ? 'video' : 'audio',
+        at: (after.ended_at ?? new Date()).toISOString(),
+      })
+      .catch(() => undefined);
   }
 
   async ring(
@@ -507,6 +578,7 @@ export class CallsService implements OnModuleDestroy {
     ).length;
 
     if (isOwner || joinedCount < 2) {
+      const before = updated;
       await this.prismaService.$transaction([
         this.prismaService.calls.update({
           where: { id: updated.id },
@@ -540,6 +612,7 @@ export class CallsService implements OnModuleDestroy {
       ]);
       this.clearRingTimer(call.id);
       updated = await this.reload(call.id);
+      this.noticeMissed(before, updated);
     }
 
     this.broadcast(updated, 'call:end', {
@@ -550,6 +623,48 @@ export class CallsService implements OnModuleDestroy {
     });
 
     return new CallResponseDto(updated);
+  }
+
+  /**
+   * Calls C1 audit read (trusted client only, CHAT_CALLS=on): metadata of the calls whose caller is a user of this
+   * client, newest first, in [from, to) by start time. Who, type, outcome and times; never media, SDP or messages.
+   */
+  async listForAudit(
+    clientId: number,
+    query: AuditCallsQueryDto,
+  ): Promise<AuditCallListDto> {
+    if (!callsC1On()) throw new NotFoundException('Not found!||រកមិនឃើញ!');
+    const to = query.to ? new Date(query.to) : new Date();
+    const from = query.from
+      ? new Date(query.from)
+      : new Date(to.getTime() - 30 * DAY_MS);
+    if (
+      Number.isNaN(from.getTime()) ||
+      Number.isNaN(to.getTime()) ||
+      from >= to ||
+      to.getTime() - from.getTime() > AUDIT_MAX_DAYS * DAY_MS
+    )
+      throw new BadRequestException(
+        `from must be before to, at most ${AUDIT_MAX_DAYS} days apart!||ចន្លោះកាលបរិច្ឆេទមិនត្រឹមត្រូវ!`,
+      );
+    const limit = query.limit ?? 50;
+    const rows = await this.prismaService.calls.findMany({
+      where: {
+        caller: { oauth_client_id: clientId },
+        started_at: { gte: from, lt: to },
+        ...(query.cursor ? { id: { lt: query.cursor } } : {}),
+        ...(query.user_id
+          ? { participants: { some: { user_id: query.user_id } } }
+          : {}),
+      },
+      include: callInclude,
+      orderBy: { id: 'desc' },
+      take: limit,
+    });
+    return new AuditCallListDto({
+      data: rows.map((r) => new AuditCallDto(r)),
+      next_cursor: rows.length === limit ? rows[rows.length - 1].id : null,
+    });
   }
 
   async endStaleCallsForUser(userId: string): Promise<void> {
