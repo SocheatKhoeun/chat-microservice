@@ -59,7 +59,12 @@ export function group(
 /** A fake client: every model call is recorded with the client that made it ('db' or 'tx'). */
 export function fakePrisma(
   conv: any = group(),
-  opts: { failLog?: boolean; sender?: string } = {},
+  opts: {
+    failLog?: boolean;
+    sender?: string;
+    slotTaken?: boolean;
+    lastSentAt?: Date;
+  } = {},
 ) {
   const calls: { via: string; op: string; args: any }[] = [];
   const logs: any[] = [];
@@ -76,6 +81,10 @@ export function fakePrisma(
               return { count: args.data.length };
             }
             if (name === 'conversations' && op === 'findUnique') return conv;
+            if (name === 'conversation_members' && op === 'updateMany')
+              return { count: opts.slotTaken ? 0 : 1 };
+            if (name === 'conversation_members' && op === 'findUnique')
+              return { last_sent_at: opts.lastSentAt ?? null };
             if (name === 'conversations' && op === 'update')
               return { ...conv, ...args.data };
             if (name === 'conversation_members' && op === 'update')
@@ -110,6 +119,8 @@ export function fakePrisma(
                 sender_id: opts.sender ?? 'mem',
                 is_pinned: true,
                 deleted_at: null,
+                attachments: [],
+                sticker_id: null,
               };
             if (name === 'messages' && op === 'update')
               return {
@@ -157,7 +168,12 @@ export const events = () => ({
 
 export function conversations(
   conv: any = group(),
-  opts: { failLog?: boolean; sender?: string } = {},
+  opts: {
+    failLog?: boolean;
+    sender?: string;
+    slotTaken?: boolean;
+    lastSentAt?: Date;
+  } = {},
 ) {
   const f = fakePrisma(conv, opts);
   const svc = new ConversationsService(

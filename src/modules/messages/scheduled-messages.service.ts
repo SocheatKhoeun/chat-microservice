@@ -169,6 +169,8 @@ export class ScheduledMessagesService implements OnModuleInit, OnModuleDestroy {
       conversationHash,
       dto,
     );
+    // P4e F5: no scheduling around slow mode
+    this.messagesService.assertMaySchedule(prepared.conversation, userId);
     const payload: ScheduledPayload = {
       content: dto.content,
       type: dto.type,

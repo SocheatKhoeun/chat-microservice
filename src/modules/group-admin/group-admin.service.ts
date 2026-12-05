@@ -116,20 +116,14 @@ export class GroupAdminService {
     now: Date = new Date(),
   ): Promise<GroupAdminViewDto> {
     const { conversation, me } = await this.group(userId, conversationHash);
-    const ext = conversation as Conversation & { slow_mode_s?: number | null };
-    const mine = me as Member & {
-      restricted_until?: Date | null;
-      last_sent_at?: Date | null;
-    };
-    const slow = ext.slow_mode_s ?? 0;
+    const slow = conversation.slow_mode_s ?? 0;
     const plain = me.role === conversation_member_role.member;
     const wait =
-      plain && slow && mine.last_sent_at
+      plain && slow && me.last_sent_at
         ? Math.max(
             0,
             Math.ceil(
-              (mine.last_sent_at.getTime() + slow * 1000 - now.getTime()) /
-                1000,
+              (me.last_sent_at.getTime() + slow * 1000 - now.getTime()) / 1000,
             ),
           )
         : 0;
@@ -140,9 +134,7 @@ export class GroupAdminService {
       my_rights: rightsView(rightsOf(me)),
       my_permissions: permsView(permsOf(conversation, me, now)),
       my_restricted_until:
-        deniedNow(mine, now) && mine.restricted_until
-          ? mine.restricted_until
-          : null,
+        deniedNow(me, now) && me.restricted_until ? me.restricted_until : null,
       my_slow_mode_wait_s: wait,
     };
   }
@@ -176,8 +168,7 @@ export class GroupAdminService {
     if (after !== before)
       this.broadcast(conversation, 'group:permissions_updated', {
         permissions,
-        slow_mode_s:
-          (conversation as { slow_mode_s?: number | null }).slow_mode_s ?? 0,
+        slow_mode_s: conversation.slow_mode_s ?? 0,
       });
     return { permissions };
   }
@@ -264,6 +255,40 @@ export class GroupAdminService {
         rights,
       });
     return { user_id: targetUserId, role: target.role, rights };
+  }
+
+  /** F5 PUT v1/conversations/:hash/slow-mode: the wait between a plain member's sends; 0 = off (needs ban_users). */
+  async setSlowMode(
+    userId: string,
+    conversationHash: string,
+    seconds: number,
+  ): Promise<{ slow_mode_s: number }> {
+    const { conversation } = await this.group(userId, conversationHash);
+    this.conversations.assertGroupRight(conversation, userId, 'ban_users');
+    const before = conversation.slow_mode_s ?? 0;
+    if (seconds !== before) {
+      await runWithAdminLog(
+        this.prisma,
+        (db) =>
+          db.conversations.update({
+            where: { id: conversation.id },
+            data: { slow_mode_s: seconds || null },
+          }),
+        () => ({
+          conversation_id: conversation.id,
+          actor_id: userId,
+          action: 'slow_mode_changed',
+          details: { old: before, new: seconds },
+        }),
+      );
+      this.broadcast(conversation, 'group:permissions_updated', {
+        permissions: permsView(
+          conversation.member_perms ?? DEFAULT_MEMBER_PERMS,
+        ),
+        slow_mode_s: seconds,
+      });
+    }
+    return { slow_mode_s: seconds };
   }
 
   /* ---------- F10: ban and restrict ---------- */

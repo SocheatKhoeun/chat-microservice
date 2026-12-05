@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   NotFoundException,
   Optional,
@@ -67,6 +68,7 @@ import {
   assertRightIn,
   groupAdminEnabled,
   mayEmbedLinksIn,
+  slowModeFor,
   rightBit,
   rightsOf,
   runWithAdminLog,
@@ -192,6 +194,10 @@ export class MessagesService {
       opts.resolved,
       { poll: !!opts.poll, sticker: !!opts.stickerId },
     );
+
+    // P4e F5: slow mode (a scheduled send was refused under slow mode, or queued before it was turned on)
+    if (!opts.scheduled)
+      await this.claimSlowModeSlot(conversation, currentUserId);
 
     const created = await this.prismaService.messages.create({
       data: {
@@ -970,6 +976,65 @@ export class MessagesService {
     return mayEmbedLinksIn(conversation, userId);
   }
 
+  /**
+   * P4e F5: under slow mode a plain member sends once per wait. The slot is claimed in one conditional update, so
+   * two sends at once cannot both pass; else 429 SLOW_MODE with retry_after_s.
+   */
+  async claimSlowModeSlot(
+    conversation: Parameters<typeof slowModeFor>[0] & {
+      members: { id: number; user_id: string; left_at?: Date | null }[];
+    },
+    userId: string,
+    now: Date = new Date(),
+  ): Promise<void> {
+    const slow = slowModeFor(conversation, userId);
+    if (!slow) return;
+    const members: { id: number; user_id: string; left_at?: Date | null }[] =
+      conversation.members;
+    const me = members.find((m) => m.user_id === userId && !m.left_at)!;
+    const cutoff = new Date(now.getTime() - slow * 1000);
+    const { count } = await this.prismaService.conversation_members.updateMany({
+      where: {
+        id: me.id,
+        OR: [{ last_sent_at: null }, { last_sent_at: { lte: cutoff } }],
+      },
+      data: { last_sent_at: now },
+    });
+    if (count) return;
+    const row = await this.prismaService.conversation_members.findUnique({
+      where: { id: me.id },
+      select: { last_sent_at: true },
+    });
+    const last = row?.last_sent_at?.getTime() ?? now.getTime();
+    throw new HttpException(
+      {
+        statusCode: 429,
+        code: 'SLOW_MODE',
+        retry_after_s: Math.max(
+          1,
+          Math.ceil((last + slow * 1000 - now.getTime()) / 1000),
+        ),
+        message:
+          'Slow mode is on: please wait before sending again!||របៀបយឺតកំពុងបើក៖ សូមរង់ចាំមុននឹងផ្ញើម្តងទៀត!',
+      },
+      429,
+    );
+  }
+
+  /** P4e F5: a plain member cannot schedule while slow mode is on (403 SLOW_MODE_NO_SCHEDULE). */
+  assertMaySchedule(
+    conversation: Parameters<typeof slowModeFor>[0],
+    userId: string,
+  ): void {
+    if (slowModeFor(conversation, userId))
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: 'SLOW_MODE_NO_SCHEDULE',
+        message:
+          "Slow mode is on: messages can't be scheduled!||របៀបយឺតកំពុងបើក៖ មិនអាចកំណត់ពេលផ្ញើសារបានទេ!",
+      });
+  }
+
   /** P4e F3: in a group, pinning needs pin_messages (an admin right, or the members' permission). */
   private assertMayPin(
     conversation: Parameters<typeof assertRightIn>[0],
@@ -1316,6 +1381,8 @@ export class MessagesService {
       ...(source.sticker_id ? ['send_stickers' as const] : []),
     ]);
     const keepPreview = this.mayEmbedLinks(targetConversation, currentUserId);
+    // P4e F5: a forward is a send: slow mode too
+    await this.claimSlowModeSlot(targetConversation, currentUserId);
 
     // Always credit the original sender, even when forwarding a message
     // that was itself forwarded — this way forwards never chain.

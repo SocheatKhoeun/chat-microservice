@@ -310,3 +310,18 @@ export const isBannedNow = (
 ): boolean =>
   !!m?.banned_at &&
   (!m.banned_until || m.banned_until.getTime() > now.getTime());
+
+/* ---------- F5 / D10: slow mode ---------- */
+
+/** The waits a group may set (seconds); 0 = off. */
+export const SLOW_MODE_STEPS = [0, 10, 30, 60, 300, 900, 3600] as const;
+
+type SlowGroup = GroupLike & { slow_mode_s?: number | null };
+
+/** The wait this user has in this group: plain members of a group with slow mode on (flag on); else 0. */
+export function slowModeFor(conversation: SlowGroup, userId: string): number {
+  if (!groupAdminEnabled() || conversation.type !== 'group') return 0;
+  const slow = conversation.slow_mode_s ?? 0;
+  if (slow <= 0) return 0;
+  return activeMember(conversation, userId)?.role === 'member' ? slow : 0;
+}

@@ -17,6 +17,7 @@ import {
   type AdminLogAction,
   type AdminRight,
   type MemberPerm,
+  SLOW_MODE_STEPS,
 } from '../../common/utils/group-admin';
 
 export class AdminLogQueryDto {
@@ -176,4 +177,16 @@ export class RestrictionViewDto {
   @ApiProperty({ description: 'false = taken away by the restriction.' })
   permissions!: PermsMap;
   @ApiProperty({ nullable: true, type: Date }) until!: Date | null;
+}
+
+/* ---------- F5 ---------- */
+
+export class SlowModeDto {
+  @ApiProperty({
+    enum: SLOW_MODE_STEPS,
+    description: 'Seconds a plain member waits between sends; 0 = off.',
+  })
+  @IsInt()
+  @IsIn(SLOW_MODE_STEPS as unknown as number[])
+  seconds!: number;
 }

@@ -111,6 +111,8 @@ model conversations {
   /// P4e F3 (CHAT_GROUP_ADMIN=on): what plain members may do, a bit mask of MEMBER_PERMS (null = the default:
   /// send everything and pin; no invite, no info change)
   member_perms Int?
+  /// P4e F5: slow mode, seconds a plain member waits between sends (null/0 = off)
+  slow_mode_s Int?
 
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
@@ -163,6 +165,8 @@ model conversation_members {
   banned_at         DateTime?
   banned_by         String?   @db.VarChar(255)
   banned_until      DateTime?
+  /// P4e F5: this member's last send, for slow mode
+  last_sent_at      DateTime?
 
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt

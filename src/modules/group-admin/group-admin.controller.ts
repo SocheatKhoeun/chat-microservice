@@ -31,6 +31,7 @@ import {
   RestrictionViewDto,
   SetAdminRightsDto,
   SetMemberPermsDto,
+  SlowModeDto,
 } from './group-admin.model';
 import { GroupAdminService } from './group-admin.service';
 
@@ -183,6 +184,24 @@ export class GroupAdminController {
       userId,
       dto.permissions,
       dto.until,
+    );
+  }
+
+  @Put(':conversation_hash/slow-mode')
+  @ApiOperation({
+    summary:
+      'F5: slow mode, seconds a plain member waits between sends (0, 10, 30, 60, 300, 900, 3600; needs ban_users).',
+  })
+  @ApiForbiddenResponse({ description: 'GROUP_RIGHT_DENIED' })
+  slowMode(
+    @Req() req: any,
+    @Param('conversation_hash') conversationHash: string,
+    @Body() dto: SlowModeDto,
+  ): Promise<{ slow_mode_s: number }> {
+    return this.groupAdmin.setSlowMode(
+      req.user.id,
+      conversationHash,
+      dto.seconds,
     );
   }
 }
