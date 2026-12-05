@@ -34,6 +34,8 @@ export interface GifProviderImpl {
     limit: number,
     pos: string | null,
   ): GifRequest;
+  /** T2 web: what the picker shows before anything is typed (same rating, same page shape, no words at all) */
+  trendingRequest(key: string, limit: number, pos: string | null): GifRequest;
   parse(body: unknown, limit: number, pos: string | null): GifResultPage;
   /** null when this provider's page cursor is not valid */
   checkPos(pos: string): boolean;
@@ -78,6 +80,7 @@ const text = (v: unknown, max: number): string =>
   typeof v === 'string' ? blankHidden(v).trim().slice(0, max) : '';
 
 const GIPHY_SEARCH = 'https://api.giphy.com/v1/gifs/search';
+const GIPHY_TRENDING = 'https://api.giphy.com/v1/gifs/trending';
 /** Giphy search stops at offset 4999. */
 const GIPHY_OFFSET_MAX = 4999;
 
@@ -90,6 +93,14 @@ export const giphy: GifProviderImpl = {
     u.searchParams.set('limit', String(limit));
     if (pos) u.searchParams.set('offset', pos);
     // strictest rating
+    u.searchParams.set('rating', 'g');
+    return { url: u.toString(), headers: { ...GIF_OUT_HEADERS } };
+  },
+  trendingRequest(key, limit, pos) {
+    const u = new URL(GIPHY_TRENDING);
+    u.searchParams.set('api_key', key);
+    u.searchParams.set('limit', String(limit));
+    if (pos) u.searchParams.set('offset', pos);
     u.searchParams.set('rating', 'g');
     return { url: u.toString(), headers: { ...GIF_OUT_HEADERS } };
   },
