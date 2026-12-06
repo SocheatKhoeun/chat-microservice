@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added (chat-list-join-gap, 2026-12-07)
+- `socket:joined` (WS, S→C only, `{}`): sent once to a socket when it has joined its user room, after the replayed
+  `message:new` and before `presence:list`. Every push after it arrives live, so a client that reads its lists after
+  it misses nothing. A client that does not know the event ignores it. Not checked with the mobile app: its
+  developers should look at it before a release.
+
 ### Added (messages-telegram P0 + P2, CEO Yes D1-D5, 2026-11-30)
 - P0 bounded search: `q` is trimmed and must be 2-100 chars; `limit` is 1-50. One call decrypts at most 2000 of the
   newest candidates, so a page may hold fewer than `limit` results with a non-null `next_cursor` (page on until null).
