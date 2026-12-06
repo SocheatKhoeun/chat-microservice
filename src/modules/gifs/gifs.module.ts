@@ -12,7 +12,6 @@ import { GifsController } from './gifs.controller';
   imports: [JwtModule.register({})],
   controllers: [GifsController, GifSettingsController],
   providers: [
-    PrismaService,
     SettingService,
     OauthJwtGuard,
     OauthGuard,

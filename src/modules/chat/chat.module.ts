@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { ChatEventsModule } from '../../common/services/chat-events/chat-events.module';
-import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
 import { ConversationsModule } from '../conversations/conversations.module';
 import { MessagesModule } from '../messages/messages.module';
@@ -17,6 +16,6 @@ import { SessionCheckService } from '../../common/services/session-check/session
     CallsModule,
     ChatEventsModule,
   ],
-  providers: [ChatGateway, PrismaService, SettingService, SessionCheckService],
+  providers: [ChatGateway, SettingService, SessionCheckService],
 })
 export class ChatModule {}
