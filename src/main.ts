@@ -5,6 +5,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { checkMessageKeyringAtBoot } from './common/utils/message-keyring';
 import { chatPublicUrl } from './common/utils/file-ticket.util';
+import { serverTimingMiddleware } from './common/middleware/server-timing';
 
 async function bootstrap() {
   // P1c: a bad keyring stops chat before it serves; key ids only in the log
@@ -34,6 +35,9 @@ async function bootstrap() {
     );
 
   const app = await NestFactory.create(AppModule);
+
+  // chat-p3-timing-server-side: first, so Server-Timing covers the whole app time of every answer
+  app.use(serverTimingMiddleware());
 
   app.setGlobalPrefix('api');
 
