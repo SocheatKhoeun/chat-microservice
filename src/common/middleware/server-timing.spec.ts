@@ -34,7 +34,8 @@ describe('serverTimingMiddleware', () => {
     await new Promise((done) => server.close(done));
   });
 
-  const dur = (h: string | null) => Number(/^app;dur=(\d+(?:\.\d)?)$/.exec(h ?? '')?.[1] ?? NaN);
+  const dur = (h: string | null) =>
+    Number(/^app;dur=(\d+(?:\.\d)?)$/.exec(h ?? '')?.[1] ?? NaN);
 
   it('reports the app time of a slow answer (at least its 60 ms wait)', async () => {
     const r = await fetch(`${base}/slow`);
@@ -72,9 +73,7 @@ describe('serverTimingMiddleware', () => {
       setHeader: (k: string, v: string) => {
         headers[k.toLowerCase()] = v;
       },
-      writeHead() {
-        return this;
-      },
+      writeHead: (): void => undefined,
     };
     const next = jest.fn();
     mw({} as never, res as never, next);

@@ -6,17 +6,19 @@ import type { NextFunction, Request, Response } from 'express';
  * localhost smoke) can then tell the server's time apart from its own event-loop delay. The value is a duration
  * only: no route, user or id. An answer that already set its own Server-Timing keeps it.
  */
-export function serverTimingMiddleware(now: () => bigint = () => process.hrtime.bigint()) {
+export function serverTimingMiddleware(
+  now: () => bigint = () => process.hrtime.bigint(),
+) {
   return (_req: Request, res: Response, next: NextFunction) => {
     const start = now();
-    const writeHead = res.writeHead;
-    res.writeHead = function (this: Response, ...args: unknown[]) {
-      if (!this.headersSent && !this.hasHeader('server-timing')) {
+    const writeHead = res.writeHead.bind(res) as (...a: unknown[]) => Response;
+    res.writeHead = ((...args: unknown[]): Response => {
+      if (!res.headersSent && !res.hasHeader('server-timing')) {
         const ms = Number(now() - start) / 1e6;
-        this.setHeader('Server-Timing', `app;dur=${ms.toFixed(1)}`);
+        res.setHeader('Server-Timing', `app;dur=${ms.toFixed(1)}`);
       }
-      return (writeHead as (...a: unknown[]) => Response).apply(this, args);
-    } as Response['writeHead'];
+      return writeHead(...args);
+    }) as Response['writeHead'];
     next();
   };
 }
