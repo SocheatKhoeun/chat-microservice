@@ -70,6 +70,9 @@ function make(
         })),
       ),
     },
+    $transaction: jest.fn((fn: (db: unknown) => unknown): unknown =>
+      fn(prisma),
+    ),
   };
   const events = {
     notifyUser: jest.fn(),

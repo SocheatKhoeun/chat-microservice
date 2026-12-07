@@ -17,11 +17,13 @@ import { GifsModule } from './modules/gifs/gifs.module';
 import { DisappearingModule } from './modules/disappearing/disappearing.module';
 import { GroupAdminModule } from './modules/group-admin/group-admin.module';
 import { StickersModule } from './modules/stickers/stickers.module';
+import { PrismaModule } from './core/services/prisma/prisma.module';
 import { RequestLogMiddleware } from './common/middleware/request-log.middleware';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    PrismaModule,
     AuthModule,
     ProfileModule,
     ConversationsModule,
