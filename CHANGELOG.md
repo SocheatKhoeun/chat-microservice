@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed (chat-migrations-empty-db, 2026-12-07)
+- `pnpm db:migrate` (now `scripts/migrate.cjs`) also builds an empty MySQL 8 database. The migrations name two
+  collations, and MySQL 8 refuses a foreign key between them. The script gives `prisma migrate deploy` a temporary copy
+  with the collation of the database's own `users.id`. The migration files do not change, and migrations that a
+  database already has are handed over as it recorded them. `--dry-run` lists what would be applied.
+
 ### Added (messages-telegram P0 + P2, CEO Yes D1-D5, 2026-11-30)
 - P0 bounded search: `q` is trimmed and must be 2-100 chars; `limit` is 1-50. One call decrypts at most 2000 of the
   newest candidates, so a page may hold fewer than `limit` results with a non-null `next_cursor` (page on until null).
