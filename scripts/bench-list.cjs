@@ -4,7 +4,8 @@
  *   OFFICER_DB_TEST_URL=mysql://root:…@127.0.0.1:334xx/prisma_shadow_… node scripts/bench-list.cjs
  * BENCH_DIST: one or more built dist folders, comma separated (default dist): all are measured in turn, round by
  * round, on the same rows, so a busy machine touches them alike. It also counts torn lists: a last message and an
- * unread number that do not belong together, while another user writes.
+ * unread number that do not belong together, while another user writes. First it checks that all builds give every
+ * user the same lists (open, archived, small pages with a cursor, unread, a folder).
  * Refuses any other host or database name. Never run it against a shared server.
  */
 const { spawn, execFileSync } = require('node:child_process');
@@ -27,7 +28,7 @@ const PORT = 34000 + Math.floor(Math.random() * 900);
 const SECRET = randomBytes(32).toString('hex');
 const USERS = 20;
 const CONVERSATIONS = 120;
-const ROUNDS = 5;
+const ROUNDS = Number(process.env.BENCH_ROUNDS ?? 5);
 const DISTS = (process.env.BENCH_DIST ?? 'dist').split(',');
 const env = {
   ...process.env,
@@ -123,6 +124,23 @@ async function seed(db) {
       'INSERT INTO message_reads (message_id, user_id, updated_at) VALUES (?, ?, ?)',
       reads.slice(i, i + 5000),
     );
+  // every case the lists treat differently: last activity, pinned, marked, deleted (empty and with messages), hidden, erased
+  for (const q of [
+    'UPDATE messages SET created_at = created_at - INTERVAL MOD(id * 7919, 100000) SECOND',
+    'UPDATE conversation_members SET is_pinned = 1 WHERE MOD(conversation_id, 11) = 0',
+    'UPDATE conversation_members SET marked_unread_at = NOW(3) WHERE MOD(conversation_id, 13) = 0',
+    'UPDATE conversation_members SET hidden_at = NOW(3) WHERE MOD(conversation_id, 17) = 0',
+    'INSERT INTO message_hides (message_id, user_id) SELECT m.id, c.user_id FROM messages m JOIN conversation_members c ON c.conversation_id = m.conversation_id WHERE MOD(m.conversation_id, 34) = 0 OR (MOD(m.conversation_id, 7) = 0 AND MOD(m.id, 3) = 0)',
+    'UPDATE messages SET erased_at = NOW(3) WHERE MOD(conversation_id, 19) = 0 AND MOD(id, 4) = 0',
+    'UPDATE conversations SET type = "direct" WHERE MOD(id, 9) = 0',
+    'INSERT INTO conversation_topics (id, hash, conversation_id, name, created_by, status) SELECT id, CONCAT("benchtopic", id), id, "bench", created_by, MOD(id, 2) FROM conversations WHERE MOD(id, 5) = 0',
+    'UPDATE messages SET topic_id = conversation_id WHERE MOD(conversation_id, 5) = 0 AND MOD(id, 30) IN (0, 1, 2, 28, 29)',
+    'UPDATE messages m JOIN messages r ON r.id = m.id - 2 AND r.conversation_id = m.conversation_id SET m.replied_message_id = r.id WHERE MOD(m.id, 5) = 0',
+    'INSERT INTO message_reactions (message_id, user_id, reaction) SELECT m.id, c.user_id, "like" FROM messages m JOIN conversation_members c ON c.conversation_id = m.conversation_id WHERE MOD(m.id, 6) = 0',
+    'INSERT INTO conversation_folders (id, hash, user_id, name, position) SELECT ROW_NUMBER() OVER (ORDER BY id), CONCAT("benchfolder-", id), id, "bench", 1 FROM users',
+    'INSERT INTO conversation_folder_items (folder_id, conversation_id, pin_position) SELECT f.id, m.conversation_id, IF(MOD(m.conversation_id, 5) = 0, m.conversation_id, NULL) FROM conversation_folders f JOIN conversation_members m ON m.user_id = f.user_id WHERE MOD(m.conversation_id, 4) < 3',
+  ])
+    await db.query(q);
   await db.query(
     'ANALYZE TABLE conversations, conversation_members, messages, message_reads',
   );
@@ -214,6 +232,49 @@ async function main() {
           : r(),
       );
     }
+  }
+
+  const ask = async (i, path) => {
+    const r = await fetch(`http://127.0.0.1:${PORT}/api/v1/${path}`, {
+      headers: { authorization: `Bearer ${token[i]}` },
+    });
+    if (r.status !== 200) throw new Error(`${path} ${r.status}`);
+    return r.json();
+  };
+  const answers = new Map();
+  for (const dist of DISTS)
+    await withApp(dist, async () => {
+      const all = {};
+      for (let i = 0; i < USERS; i++) {
+        for (const path of [
+          'conversations?take=100',
+          'conversations?take=100&archived=true',
+          'conversations/unread?take=100',
+          `folders/benchfolder-${uid(i)}?take=100`,
+        ])
+          all[`${i} ${path}`] = await ask(i, path);
+        for (const path of [
+          'conversations?take=4',
+          `folders/benchfolder-${uid(i)}?take=4`,
+        ])
+          for (let cursor = '', n = 0; cursor !== null && n < 20; n++) {
+            const page = await ask(i, path + cursor);
+            all[`${i} ${path} page ${n}`] = page;
+            cursor = page.next_cursor ? `&cursor=${page.next_cursor}` : null;
+          }
+      }
+      answers.set(dist, all);
+    });
+  const base = answers.get(DISTS[0]);
+  for (const dist of DISTS.slice(1)) {
+    const other = answers.get(dist);
+    const keys = [...new Set([...Object.keys(base), ...Object.keys(other)])];
+    const diff = keys.filter(
+      (key) => JSON.stringify(base[key]) !== JSON.stringify(other[key]),
+    );
+    console.log(
+      `same answers, ${dist} against ${DISTS[0]}: ${keys.length - diff.length} of ${keys.length} ${diff.slice(0, 3).join(' | ')}`,
+    );
   }
 
   for (const k of [1, 6, 20]) {

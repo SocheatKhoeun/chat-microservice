@@ -9,6 +9,7 @@ const T = (min: number) => new Date(Date.UTC(2026, 11, 5, 0, min));
 function make(
   at: Record<number, Date>,
   buckets: { unread?: number[]; rest?: number[]; pinned?: number[] },
+  opts: { snapshotOnly?: boolean; empty?: number[] } = {},
 ) {
   const queries: string[] = [];
   const findMany = jest.fn(async (args: any) => {
@@ -19,6 +20,11 @@ function make(
       return buckets.rest ?? [];
     };
     if (w.marked_unread_at?.not === null) return [];
+    if (args.select?.user_id)
+      return (w.conversation_id.in as number[]).flatMap((conversation_id) => [
+        { conversation_id, user_id: `later-${conversation_id}` },
+        { conversation_id, user_id: `peer-${conversation_id}` },
+      ]);
     if (args.select?.conversation_id)
       return pick().map((conversation_id) => ({ conversation_id }));
     const ids: number[] = w.conversation_id?.in ?? pick();
@@ -45,26 +51,58 @@ function make(
   const queryRaw = jest.fn(
     async (strings: TemplateStringsArray, ...values: any[]) => {
       queries.push(strings.join('?'));
+      // the newest message of chat n is 100 + n
+      if (strings.join('').includes('last_id'))
+        return (values[1].values as number[]).map((id) => ({
+          last_id: opts.empty?.includes(id) ? null : BigInt(100 + id),
+        }));
       const ids: number[] = values[0].values;
       return ids.map((id) => ({ id: BigInt(id), at: at[id] ?? T(0) }));
     },
   );
-  const prisma = {
+  const messageRows = jest.fn(async (args: any) =>
+    (args.where.id.in as number[]).map((id) => ({
+      id,
+      hash: `m${id}`,
+      conversation_id: id - 100,
+      sender_id: 'peer',
+      type: 'text',
+      attachments: [],
+      reactions: [],
+      created_at: T(0),
+      updated_at: T(0),
+    })),
+  );
+  const db = {
     conversation_members: { findMany, count: jest.fn(async () => 0) },
-    messages: { groupBy: jest.fn(async () => []) },
+    messages: { groupBy: jest.fn(async () => []), findMany: messageRows },
     message_mentions: { groupBy: jest.fn(async () => []) },
     $queryRaw: queryRaw,
   };
+  const $transaction = jest.fn(
+    (fn: (tx: unknown) => unknown, _options?: unknown) => fn(db),
+  );
+  // opts.snapshotOnly: a list read outside its transaction finds no table and fails
+  const prisma = opts.snapshotOnly ? { $transaction } : { ...db, $transaction };
+  const getFileBaseUrl = jest.fn().mockResolvedValue('');
   const svc = new ConversationsService(
     prisma as never,
     {
       getS3PublicUrl: jest.fn().mockResolvedValue(''),
-      getFileBaseUrl: jest.fn().mockResolvedValue(''),
+      getFileBaseUrl,
     } as never,
     {} as never,
     {} as never,
   );
-  return { svc, findMany, queryRaw, queries };
+  return {
+    svc,
+    findMany,
+    queryRaw,
+    queries,
+    $transaction,
+    getFileBaseUrl,
+    messageRows,
+  };
 }
 
 describe('chat-inbox-paging-last-message: conversationIdsByLastActivity', () => {
@@ -163,5 +201,98 @@ describe('chat-inbox-paging-last-message: listConversations', () => {
     const r = await t.svc.listConversations('me', { take: 3, cursor: 6 });
     expect(r.data.map((c: any) => c.id)).toEqual([4]);
     expect(r.next_cursor).toBeNull();
+  });
+});
+
+describe('chat-list-join-gap: one snapshot per list', () => {
+  const lists: [
+    string,
+    (t: ReturnType<typeof make>) => Promise<{ data: unknown[] }>,
+  ][] = [
+    ['listConversations', (t) => t.svc.listConversations('me', { take: 3 })],
+    [
+      'listUnreadConversations',
+      (t) => t.svc.listUnreadConversations('me', { take: 3 }),
+    ],
+    [
+      'listConversationsWithPins',
+      (t) =>
+        t.svc.listConversationsWithPins(
+          'me',
+          { pinned: [9], unpinned: [1, 2] },
+          { take: 3 },
+        ),
+    ],
+  ];
+
+  it.each(lists)(
+    '%s: every query runs in one repeatable read transaction, and the settings are read before it',
+    async (_name, run) => {
+      const t = make(
+        { 1: T(1), 2: T(2) },
+        { pinned: [9], unread: [2], rest: [1] },
+        { snapshotOnly: true },
+      );
+      const r = await run(t);
+      expect(r.data.length).toBeGreaterThan(0);
+      expect(t.$transaction).toHaveBeenCalledTimes(1);
+      // chat-list-slow: the heavy read (members, last messages) once a list, not once a group
+      expect(
+        t.findMany.mock.calls.filter(([a]) => 'include' in a),
+      ).toHaveLength(1);
+      // longer than Prisma's 2 s and 5 s: a busy server answers late, not with an error
+      expect(t.$transaction.mock.calls[0][1]).toEqual({
+        isolationLevel: 'RepeatableRead',
+        maxWait: 10_000,
+        timeout: 30_000,
+      });
+      // inside, it would wait for a second connection while it holds the first
+      expect(t.getFileBaseUrl).toHaveBeenCalledTimes(1);
+      expect(t.getFileBaseUrl.mock.invocationCallOrder[0]).toBeLessThan(
+        t.$transaction.mock.invocationCallOrder[0],
+      );
+    },
+  );
+});
+
+describe('chat-list-slow: only the last message of each chat is read', () => {
+  it('one read by id for the whole list; an empty chat has none; a direct chat names the other person', async () => {
+    const t = make(
+      { 1: T(1), 2: T(2) },
+      { pinned: [9], unread: [2], rest: [1] },
+      { empty: [2] },
+    );
+    const r = await t.svc.listConversations('me', { take: 3 });
+    expect(t.messageRows).toHaveBeenCalledTimes(1);
+    expect(t.messageRows.mock.calls[0][0].where.id.in.sort()).toEqual([
+      101, 109,
+    ]);
+    expect(
+      r.data.map((c) => [c.id, c.last_message?.id ?? null, c.sender_id]),
+    ).toEqual([
+      [9, 109, 'peer-9'],
+      [2, null, 'peer-2'],
+      [1, 101, 'peer-1'],
+    ]);
+    // neither the messages nor the members of a chat are read through the chat itself
+    for (const [a] of t.findMany.mock.calls)
+      expect(a.include ?? { conversation: true }).toEqual({
+        conversation: true,
+      });
+  });
+
+  it('the last message is not one that expired, that I hid, or of a deleted topic', async () => {
+    const t = make({ 1: T(1) }, { rest: [1] });
+    await t.svc.listConversations('me', {});
+    const sql = t.queries
+      .find((q) => q.includes('last_id'))!
+      .replace(/\s+/g, ' ');
+    for (const part of [
+      'm.erased_at IS NULL',
+      'm.topic_id IS NULL OR EXISTS ( SELECT 1 FROM conversation_topics t WHERE t.id = m.topic_id AND t.status = 1)',
+      'NOT EXISTS ( SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ?)',
+      'ORDER BY m.id DESC LIMIT 1',
+    ])
+      expect(sql).toContain(part);
   });
 });

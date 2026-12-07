@@ -21,7 +21,7 @@ describe('sec-oms-11d sentinel', () => {
     const fn = between(
       svc,
       'async startDirectConversation(',
-      'async listConversations(',
+      'private async listRead<T>(',
     );
     const gate = fn.search(
       /await\s+this\.firstContactServerOnly\(\s*currentUserId\s*\)/,

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed (chat-list-slow, 2026-12-07)
+- The conversation lists (`GET v1/conversations`, `/unread`, a folder) read only the last message of each chat. They
+  read every message of every chat in the list before and kept one each, so they got slower with every message.
+- Each list is one repeatable read transaction: the last message, the unread number and the place in the list belong
+  together. The answers have the same shape and order as before.
+- One database client for the whole service: at most 20 connections, not 20 for each module.
+
 ### Added (chat-list-join-gap, 2026-12-07)
 - `socket:joined` (WS, S→C only, `{}`): sent once to a socket when it has joined its user room, after the replayed
   `message:new` and before `presence:list`. Every push after it arrives live, so a client that reads its lists after

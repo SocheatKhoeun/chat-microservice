@@ -194,18 +194,46 @@ export class ConversationsService {
     return response;
   }
 
+  /**
+   * chat-list-join-gap: a list is read from one snapshot, so a chat's last message, its unread number and its place
+   * (pinned, unread, rest) belong together even when a message arrives in between. It also takes one connection per
+   * call instead of several at once. `read` must not query outside `db`: it would hold one connection and wait for another.
+   */
+  private async listRead<T>(
+    currentUserId: string,
+    read: (db: Prisma.TransactionClient, baseUrl: string) => Promise<T>,
+  ): Promise<T> {
+    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
+    return this.prismaService.$transaction((db) => read(db, baseUrl), {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      // a busy server answers late, as before: not with an error after Prisma's 2 s and 5 s
+      maxWait: 10_000,
+      timeout: 30_000,
+    });
+  }
+
   // Page 1 (no cursor): pinned, then unread, then the rest by last activity.
   // The cursor pages through the rest only, so nothing repeats.
   // chat-inbox-paging-last-message (CEO Yes 2026-12-05): unread and the rest go by last activity (the newest
   // message, else the chat's creation), newest first, not by conversation id: an old direct chat with a new
   // message is back at the top and never falls past the first page.
-  async listConversations(
+  listConversations(
+    currentUserId: string,
+    query: ListConversationsQueryDto,
+  ): Promise<ConversationListResponseDto> {
+    return this.listRead(currentUserId, (db, baseUrl) =>
+      this.listConversationsIn(db, baseUrl, currentUserId, query),
+    );
+  }
+
+  private async listConversationsIn(
+    db: Prisma.TransactionClient,
+    baseUrl: string,
     currentUserId: string,
     query: ListConversationsQueryDto,
   ): Promise<ConversationListResponseDto> {
     const limit = query.take ?? 30;
     const archived = query.archived ?? false;
-    const newestFirst = [{ conversation_id: 'desc' as const }];
     // A message from someone else that you haven't read
     const unreadMessage = {
       sender_id: { not: currentUserId },
@@ -216,27 +244,32 @@ export class ConversationsService {
       OR: [{ topic_id: null }, { topic: { status: 1 } }],
     };
 
-    const [pinned, unread, rest, total_unread_conversations] =
+    const [pinnedIds, unreadIds, restIds, total_unread_conversations] =
       await Promise.all([
         query.cursor
-          ? ([] as ConversationListItemDto[])
-          : this.buildConversationListItems(
-              currentUserId,
-              { is_archived: archived, is_pinned: true },
-              newestFirst,
-            ),
-        query.cursor
-          ? ([] as ConversationListItemDto[])
-          : this.listByLastActivity(currentUserId, {
+          ? []
+          : this.shownIds(db, currentUserId, {
               is_archived: archived,
-              is_pinned: false,
-              // P3g A8: a chat marked unread by hand sits with the unread ones
-              OR: [
-                { marked_unread_at: { not: null } },
-                { conversation: { messages: { some: unreadMessage } } },
-              ],
+              is_pinned: true,
             }),
-        this.listByLastActivity(
+        query.cursor
+          ? []
+          : this.conversationIdsByLastActivity(
+              currentUserId,
+              {
+                is_archived: archived,
+                is_pinned: false,
+                // P3g A8: a chat marked unread by hand sits with the unread ones
+                OR: [
+                  { marked_unread_at: { not: null } },
+                  { conversation: { messages: { some: unreadMessage } } },
+                ],
+              },
+              undefined,
+              undefined,
+              db,
+            ),
+        this.conversationIdsByLastActivity(
           currentUserId,
           {
             is_archived: archived,
@@ -246,9 +279,18 @@ export class ConversationsService {
           },
           query.cursor,
           limit,
+          db,
         ),
-        this.countUnreadConversations(currentUserId, { is_archived: false }),
+        this.countUnreadConversations(db, currentUserId, {
+          is_archived: false,
+        }),
       ]);
+    const [pinned, unread, rest] = await this.itemsOf(
+      db,
+      baseUrl,
+      currentUserId,
+      [pinnedIds, unreadIds, restIds],
+    );
 
     return new ConversationListResponseDto({
       data: [...pinned, ...unread, ...rest],
@@ -259,7 +301,18 @@ export class ConversationsService {
 
   // Only the conversations with unread messages (a message from someone else
   // that you haven't read). Same response, order and paging as listConversations.
-  async listUnreadConversations(
+  listUnreadConversations(
+    currentUserId: string,
+    query: ListConversationsQueryDto,
+  ): Promise<ConversationListResponseDto> {
+    return this.listRead(currentUserId, (db, baseUrl) =>
+      this.listUnreadConversationsIn(db, baseUrl, currentUserId, query),
+    );
+  }
+
+  private async listUnreadConversationsIn(
+    db: Prisma.TransactionClient,
+    baseUrl: string,
     currentUserId: string,
     query: ListConversationsQueryDto,
   ): Promise<ConversationListResponseDto> {
@@ -267,6 +320,8 @@ export class ConversationsService {
     const archived = query.archived ?? false;
 
     const items = await this.buildConversationListItems(
+      db,
+      baseUrl,
       currentUserId,
       {
         is_archived: archived,
@@ -281,6 +336,7 @@ export class ConversationsService {
       items.length === limit ? items[items.length - 1].id : null;
 
     const total_unread_conversations = await this.countUnreadConversations(
+      db,
       currentUserId,
       { is_archived: false },
     );
@@ -295,38 +351,47 @@ export class ConversationsService {
   // A folder's conversations in the chat-list shape, no archive filter.
   // Page 1 (no cursor): `pinned` in the given order, then unread, then the
   // newest of the rest. The cursor pages through the rest only.
-  async listConversationsWithPins(
+  listConversationsWithPins(
+    currentUserId: string,
+    ids: { pinned: number[]; unpinned: number[] },
+    query: Pick<ListConversationsQueryDto, 'cursor' | 'take'>,
+  ): Promise<ConversationListResponseDto> {
+    return this.listRead(currentUserId, (db, baseUrl) =>
+      this.listConversationsWithPinsIn(db, baseUrl, currentUserId, ids, query),
+    );
+  }
+
+  private async listConversationsWithPinsIn(
+    db: Prisma.TransactionClient,
+    baseUrl: string,
     currentUserId: string,
     ids: { pinned: number[]; unpinned: number[] },
     query: Pick<ListConversationsQueryDto, 'cursor' | 'take'>,
   ): Promise<ConversationListResponseDto> {
     const limit = query.take ?? 30;
-    const newestFirst = [{ conversation_id: 'desc' as const }];
 
     const unreadCounts = await this.unreadCountsByConversation(
       currentUserId,
       ids.unpinned,
+      db,
     );
     const unreadIds = ids.unpinned.filter((id) => unreadCounts.has(id));
     const restIds = ids.unpinned.filter((id) => !unreadCounts.has(id));
 
-    const [pinned, unread, rest, total_unread_conversations] =
+    const [shownPinned, shownUnread, shownRest, total_unread_conversations] =
       await Promise.all([
         query.cursor || ids.pinned.length === 0
-          ? ([] as ConversationListItemDto[])
-          : this.buildConversationListItems(
-              currentUserId,
-              { conversation_id: { in: ids.pinned } },
-              newestFirst,
-            ),
+          ? []
+          : this.shownIds(db, currentUserId, {
+              conversation_id: { in: ids.pinned },
+            }),
         query.cursor || unreadIds.length === 0
-          ? ([] as ConversationListItemDto[])
-          : this.buildConversationListItems(
-              currentUserId,
-              { conversation_id: { in: unreadIds } },
-              newestFirst,
-            ),
-        this.buildConversationListItems(
+          ? []
+          : this.shownIds(db, currentUserId, {
+              conversation_id: { in: unreadIds },
+            }),
+        this.shownIds(
+          db,
           currentUserId,
           {
             conversation_id: {
@@ -334,13 +399,18 @@ export class ConversationsService {
               ...(query.cursor ? { lt: query.cursor } : {}),
             },
           },
-          newestFirst,
           limit,
         ),
-        this.countUnreadConversations(currentUserId, {
+        this.countUnreadConversations(db, currentUserId, {
           conversation_id: { in: [...ids.pinned, ...ids.unpinned] },
         }),
       ]);
+    const [pinned, unread, rest] = await this.itemsOf(
+      db,
+      baseUrl,
+      currentUserId,
+      [shownPinned, shownUnread, shownRest],
+    );
 
     // Folder pins, not "All chats" pins, decide is_pinned here
     const pinOrder = new Map(ids.pinned.map((id, index) => [id, index]));
@@ -366,8 +436,9 @@ export class ConversationsService {
     where: Prisma.conversation_membersWhereInput,
     cursor?: number,
     take?: number,
+    db: Prisma.TransactionClient = this.prismaService,
   ): Promise<number[]> {
-    const rows = await this.prismaService.conversation_members.findMany({
+    const rows = await db.conversation_members.findMany({
       where: {
         ...where,
         user_id: currentUserId,
@@ -379,7 +450,7 @@ export class ConversationsService {
     const ids = rows.map((r) => r.conversation_id);
     if (ids.length === 0) return [];
     const lookup = cursor && !ids.includes(cursor) ? [...ids, cursor] : ids;
-    const acts = await this.prismaService.$queryRaw<
+    const acts = await db.$queryRaw<
       { id: number | bigint; at: Date }[]
     >`SELECT c.id AS id, COALESCE(lm.created_at, c.created_at) AS at
       FROM conversations c
@@ -396,35 +467,57 @@ export class ConversationsService {
     return take ? ordered.slice(0, take) : ordered;
   }
 
-  /** The list items of conversationIdsByLastActivity, in that order. */
-  private async listByLastActivity(
+  /** The user's matching conversations that show in a list, the newest conversation first. */
+  private async shownIds(
+    db: Prisma.TransactionClient,
     currentUserId: string,
     where: Prisma.conversation_membersWhereInput,
-    cursor?: number,
     take?: number,
-  ): Promise<ConversationListItemDto[]> {
-    const ids = await this.conversationIdsByLastActivity(
-      currentUserId,
-      where,
-      cursor,
+  ): Promise<number[]> {
+    const rows = await db.conversation_members.findMany({
+      where: {
+        ...where,
+        user_id: currentUserId,
+        left_at: null,
+        ...shownInList(currentUserId),
+      },
+      orderBy: { conversation_id: 'desc' },
       take,
-    );
-    if (ids.length === 0) return [];
-    const place = new Map(ids.map((id, i) => [id, i]));
+      select: { conversation_id: true },
+    });
+    return rows.map((r) => r.conversation_id);
+  }
+
+  /**
+   * chat-list-slow: the list items of each group of ids, in the given order. One read for all groups: it was one per
+   * group, and the time of a burst is the app's CPU for these queries, not MySQL or connections.
+   */
+  private async itemsOf(
+    db: Prisma.TransactionClient,
+    baseUrl: string,
+    currentUserId: string,
+    groups: number[][],
+  ): Promise<ConversationListItemDto[][]> {
+    const ids = groups.flat();
+    if (ids.length === 0) return groups.map(() => []);
     const items = await this.buildConversationListItems(
+      db,
+      baseUrl,
       currentUserId,
-      { ...where, conversation_id: { in: ids } },
+      { conversation_id: { in: ids } },
       [{ conversation_id: 'desc' }],
     );
-    return items.sort((a, b) => place.get(a.id)! - place.get(b.id)!);
+    const byId = new Map(items.map((item) => [item.id, item]));
+    return groups.map((g) => g.flatMap((id) => byId.get(id) ?? []));
   }
 
   /** How many of the user's matching conversations have unread messages. */
   private countUnreadConversations(
+    db: Prisma.TransactionClient,
     currentUserId: string,
     where: Prisma.conversation_membersWhereInput,
   ): Promise<number> {
-    return this.prismaService.conversation_members.count({
+    return db.conversation_members.count({
       where: {
         ...where,
         user_id: currentUserId,
@@ -435,12 +528,14 @@ export class ConversationsService {
   }
 
   private async buildConversationListItems(
+    db: Prisma.TransactionClient,
+    baseUrl: string,
     currentUserId: string,
     where: Prisma.conversation_membersWhereInput,
     orderBy: Prisma.conversation_membersOrderByWithRelationInput[],
     take?: number,
   ): Promise<ConversationListItemDto[]> {
-    const memberships = await this.prismaService.conversation_members.findMany({
+    const memberships = await db.conversation_members.findMany({
       // P3h E3: a chat the user deleted stays out of their lists until a newer message arrives
       where: {
         ...where,
@@ -450,49 +545,26 @@ export class ConversationsService {
       },
       orderBy,
       take,
-      include: {
-        conversation: {
-          include: {
-            members: true,
-            messages: {
-              where: {
-                OR: [{ topic_id: null }, { topic: { status: 1 } }],
-                // P3a B7: the last message I did not hide
-                hides: { none: { user_id: currentUserId } },
-                // T4: nor one that expired
-                erased_at: null,
-              },
-              orderBy: { id: 'desc' },
-              take: 1,
-              include: {
-                replied_message: true,
-                attachments: true,
-                reactions: true,
-                sticker: STICKER_INCLUDE,
-              },
-            },
-          },
-        },
-      },
+      include: { conversation: true },
     });
+    const ids = memberships.map((m) => m.conversation_id);
 
-    const [unreadCounts, mentionCounts] = await Promise.all([
-      this.unreadCountsByConversation(
-        currentUserId,
-        memberships.map((m) => m.conversation_id),
-      ),
-      this.unreadMentionCountsByConversation(
-        currentUserId,
-        memberships.map((m) => m.conversation_id),
-      ),
-    ]);
-    const baseUrl = await this.settingService.getFileBaseUrl(currentUserId);
+    const [unreadCounts, mentionCounts, lastMessages, others] =
+      await Promise.all([
+        this.unreadCountsByConversation(currentUserId, ids, db),
+        this.unreadMentionCountsByConversation(currentUserId, ids, db),
+        this.lastMessages(db, currentUserId, ids),
+        this.otherMembers(
+          db,
+          currentUserId,
+          memberships
+            .filter((m) => m.conversation.type === conversation_type.direct)
+            .map((m) => m.conversation_id),
+        ),
+      ]);
     // conversation_members.user_id already IS the other user's id, so no extra lookup is needed.
     return memberships.map((membership) => {
       const conversation = membership.conversation;
-      const otherMember = conversation.members.find(
-        (member) => member.user_id !== currentUserId,
-      );
 
       return new ConversationListItemDto(
         {
@@ -502,13 +574,10 @@ export class ConversationsService {
           name: conversation.name,
           description: conversation.description,
           avatar_url: conversation.avatar_url,
-          sender_id:
-            conversation.type === conversation_type.direct && otherMember
-              ? otherMember.user_id
-              : null,
+          sender_id: others.get(conversation.id) ?? null,
           created_at: conversation.created_at,
           updated_at: conversation.updated_at,
-          last_message: conversation.messages[0] ?? null,
+          last_message: lastMessages.get(conversation.id) ?? null,
           is_muted: membership.is_muted,
           is_archived: membership.is_archived,
           is_pinned: membership.is_pinned,
@@ -525,16 +594,75 @@ export class ConversationsService {
     });
   }
 
+  /**
+   * chat-list-slow: each conversation's last message the user sees. MySQL finds the ids (messages_conversation_id_id_idx,
+   * newest first) and only those are read. An include with `take: 1` makes Prisma read every message of every chat in
+   * the list and keep one each.
+   */
+  private async lastMessages(
+    db: Prisma.TransactionClient,
+    currentUserId: string,
+    conversationIds: number[],
+  ) {
+    const found = conversationIds.length
+      ? await db.$queryRaw<{ last_id: number | bigint | null }[]>`
+          SELECT (
+            SELECT m.id FROM messages m
+            WHERE m.conversation_id = c.id
+              AND m.erased_at IS NULL
+              AND (m.topic_id IS NULL OR EXISTS (
+                SELECT 1 FROM conversation_topics t WHERE t.id = m.topic_id AND t.status = 1))
+              AND NOT EXISTS (
+                SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ${currentUserId})
+            ORDER BY m.id DESC LIMIT 1
+          ) AS last_id
+          FROM conversations c WHERE c.id IN (${Prisma.join(conversationIds)})`
+      : [];
+    // none: an empty chat, or one whose messages the user hid (P3a B7) or that expired (T4)
+    const ids = found.flatMap((r) => (r.last_id ? [Number(r.last_id)] : []));
+    const rows = ids.length
+      ? await db.messages.findMany({
+          where: { id: { in: ids } },
+          include: {
+            replied_message: true,
+            attachments: true,
+            reactions: true,
+            sticker: STICKER_INCLUDE,
+          },
+        })
+      : [];
+    return new Map(rows.map((m) => [m.conversation_id, m]));
+  }
+
+  /** The other person of each direct conversation. A group's members are not read for a list. */
+  private async otherMembers(
+    db: Prisma.TransactionClient,
+    currentUserId: string,
+    directIds: number[],
+  ): Promise<Map<number, string>> {
+    if (directIds.length === 0) return new Map();
+    const rows = await db.conversation_members.findMany({
+      where: {
+        conversation_id: { in: directIds },
+        user_id: { not: currentUserId },
+      },
+      orderBy: { id: 'desc' }, // the first member wins, as before
+      select: { conversation_id: true, user_id: true },
+    });
+    return new Map(rows.map((r) => [r.conversation_id, r.user_id]));
+  }
+
   // Count unread messages in each of the given conversations for the current user.
   // P3g A8: a chat marked unread by hand is in the map too (0 when no message is unread), so
   // `has(id)` = "counts as unread" for badges, folder order and "read all".
   async unreadCountsByConversation(
     currentUserId: string,
     conversationIds: number[],
+    db: Prisma.TransactionClient = this.prismaService,
   ): Promise<Map<number, number>> {
     if (conversationIds.length === 0) return new Map();
 
-    const marked = await this.prismaService.conversation_members.findMany({
+    const marked = await db.conversation_members.findMany({
       where: {
         user_id: currentUserId,
         left_at: null,
@@ -543,7 +671,7 @@ export class ConversationsService {
       },
       select: { conversation_id: true },
     });
-    const grouped = await this.prismaService.messages.groupBy({
+    const grouped = await db.messages.groupBy({
       by: ['conversation_id'],
       where: {
         conversation_id: { in: conversationIds },
@@ -569,9 +697,10 @@ export class ConversationsService {
   async unreadMentionCountsByConversation(
     currentUserId: string,
     conversationIds: number[],
+    db: Prisma.TransactionClient = this.prismaService,
   ): Promise<Map<number, number>> {
     if (conversationIds.length === 0) return new Map();
-    const rows = await this.prismaService.message_mentions.groupBy({
+    const rows = await db.message_mentions.groupBy({
       by: ['conversation_id', 'message_id'],
       where: {
         conversation_id: { in: conversationIds },
