@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed (chat-migrations-empty-db, 2026-12-07)
+- `pnpm db:migrate` (now `scripts/migrate.cjs`) also builds an empty MySQL 8 database. The migrations name two
+  collations, and MySQL 8 refuses a foreign key between them. The script gives `prisma migrate deploy` a temporary copy
+  with the collation of the database's own `users.id`. The migration files do not change, and migrations that a
+  database already has are handed over as it recorded them. `--dry-run` lists what would be applied.
+
 ### Changed (chat-list-slow, 2026-12-07)
 - The conversation lists (`GET v1/conversations`, `/unread`, a folder) read only the last message of each chat. They
   read every message of every chat in the list before and kept one each, so they got slower with every message.
