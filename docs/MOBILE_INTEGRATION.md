@@ -849,6 +849,7 @@ conversation's room to stay live — see [§5](#5-client-integration-patterns).
 
 | Event | Direction | Payload |
 |---|---|---|
+| `socket:joined` | S→C only | `{}`: this socket now gets every push live. Optional: read your conversation lists after it. **Not checked with the mobile app yet; please check before a release.** |
 | `presence:list` | S→C only | `{ user_id, online, last_seen_at }[]` |
 | `presence:online` | S→C only | `{ user_id }` |
 | `presence:offline` | S→C only | `{ user_id, last_seen_at }` |

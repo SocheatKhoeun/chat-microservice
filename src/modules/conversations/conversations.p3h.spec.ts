@@ -236,16 +236,18 @@ describe('P3h E3 deleted chats leave the list and come back with a new message',
   const conv = () => {
     const findMany = jest.fn(async () => []);
     const updateMany = jest.fn(async () => ({ count: 1 }));
+    const prisma = {
+      conversation_members: {
+        findMany,
+        updateMany,
+        count: jest.fn(async () => 0),
+      },
+      messages: { groupBy: jest.fn(async () => []) },
+      message_mentions: { groupBy: jest.fn(async () => []) },
+      $transaction: (fn: (db: unknown) => unknown): unknown => fn(prisma),
+    };
     const svc = new ConversationsService(
-      {
-        conversation_members: {
-          findMany,
-          updateMany,
-          count: jest.fn(async () => 0),
-        },
-        messages: { groupBy: jest.fn(async () => []) },
-        message_mentions: { groupBy: jest.fn(async () => []) },
-      } as never,
+      prisma as never,
       { getFileBaseUrl: jest.fn().mockResolvedValue('') } as never,
       {} as never,
       {} as never,

@@ -236,6 +236,9 @@ export class ChatGateway
       const joined = client.join(userRoom(user.id));
       this.replayMissed(client, user.id);
       await joined;
+      // chat-list-join-gap: from here every push reaches this socket live; only message:new is replayed, so a client
+      // reads its lists after this (a pin, a new group or a rename before it is in that read). To this socket only.
+      client.emit('socket:joined', {});
       await this.markOnline(user.id);
       await this.sendPresenceSnapshot(client, user.id);
     } catch (error) {

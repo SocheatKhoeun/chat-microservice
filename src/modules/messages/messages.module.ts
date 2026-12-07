@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
-import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
 import { ChatEventsModule } from '../../common/services/chat-events/chat-events.module';
 import { OauthJwtGuard } from '../../common/guards/oauth-jwt/oauth-jwt.guard';
@@ -41,7 +40,6 @@ import { AttachmentsService } from '../attachments/attachments.service';
     LinkPreviewService,
     // P3f: shared media / files / voice / audio / links
     MediaGalleryService,
-    PrismaService,
     SettingService,
     OauthJwtGuard,
     OauthGuard,

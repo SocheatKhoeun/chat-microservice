@@ -213,6 +213,77 @@ const recorder =
   (m: string[], p: unknown, now?: number): void =>
     (e as unknown as Recording).recordNew(m, p, now);
 
+describe('chat-list-join-gap: socket:joined', () => {
+  /** Every event of one socket, in order. */
+  async function listen(h: Harness, sub: string) {
+    const names: string[] = [];
+    const joined: unknown[] = [];
+    const s: ClientSocket = ioClient(h.url, {
+      auth: { token: await h.token(sub) },
+      transports: ['websocket'],
+      reconnection: false,
+    });
+    s.onAny((name: string, p: unknown) => {
+      names.push(name);
+      if (name === 'socket:joined') joined.push(p);
+    });
+    await new Promise<void>((r) => s.on('connect', () => r()));
+    return { s, names, joined };
+  }
+
+  it('comes once, empty, after the replay and before the presence list; what is pushed after it arrives live', async () => {
+    const h = await harness(400);
+    try {
+      const b = await listen(h, 'B');
+      h.events.broadcastToConversation('h1', ['B'], 'conversation:updated', {}); // in the gap: lost, the list has it
+      push(h, 2, ['A', 'B']); // in the gap: replayed
+      await until(() => b.names.includes('socket:joined'));
+      h.events.broadcastToConversation('h1', ['B'], 'conversation:updated', {});
+      await until(() => b.names.includes('conversation:updated'));
+      expect(b.names).toEqual([
+        'message:new',
+        'socket:joined',
+        'presence:list',
+        'conversation:updated',
+      ]);
+      expect(b.joined).toEqual([{}]);
+      b.s.close();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('goes to the joining socket only: not to the user’s other socket, nor to anyone else', async () => {
+    const h = await harness(50);
+    try {
+      const b1 = await listen(h, 'B');
+      const c = await listen(h, 'C');
+      await until(() => b1.joined.length === 1 && c.joined.length === 1);
+      const b2 = await listen(h, 'B');
+      await until(() => b2.joined.length === 1);
+      await sleep(100);
+      expect([b1.joined.length, c.joined.length]).toEqual([1, 1]);
+      for (const x of [b1, b2, c]) x.s.close();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('a refused socket never gets it', async () => {
+    const h = await harness(50);
+    h.sessionAnswer.value = 'revoked';
+    try {
+      const b = await listen(h, 'B');
+      await until(() => b.names.includes('exception'));
+      await sleep(100);
+      expect(b.names).toEqual(['exception']);
+      b.s.close();
+    } finally {
+      await h.close();
+    }
+  });
+});
+
 describe('ChatEventsService.missedNew bounds', () => {
   it('only pushes after the accept and up to the join, of that user', () => {
     const e = new ChatEventsService();
