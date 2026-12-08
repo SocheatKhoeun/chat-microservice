@@ -94,6 +94,24 @@ describe('RequestLogMiddleware', () => {
     expect(logged()).not.toContain('private message');
   });
 
+  // release-sec-pass (2026-12-08): a chat file address carries its ticket (viewer, OMS session, HMAC) in the path. The
+  // ticket opens the file while that session is live, so the log shows a mark in its place, never the ticket.
+  it('leaves out the ticket of a file address (it opens the file while its session is live)', () => {
+    const ticket = `${Buffer.from('officer-1').toString('base64url')}.${'s'.repeat(32)}.ab12cd34.${'m'.repeat(22)}`;
+    const res = run({
+      method: 'GET',
+      originalUrl: `/api/v1/attachments/f/${ticket}/chat/2026/12/a.jpg?x=1`,
+    });
+
+    res.emit('close');
+
+    expect(logged()).toContain(
+      'GET /api/v1/attachments/f/[ticket]/chat/2026/12/a.jpg 200',
+    );
+    expect(logged()).not.toContain(ticket);
+    expect(logged()).not.toContain('s'.repeat(32));
+  });
+
   it('marks requests the client aborted', () => {
     const res = run({}, { writableFinished: false });
 
