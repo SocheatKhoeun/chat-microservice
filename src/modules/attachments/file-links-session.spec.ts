@@ -11,6 +11,7 @@ import {
 } from '../../common/utils/file-ticket.util';
 import {
   fileTicketSession,
+  type FileTicketRequest,
   FileTicketSessionInterceptor,
 } from '../../common/utils/file-ticket-session';
 import { FileSessionGate } from '../../common/services/session-check/file-session-gate';
@@ -214,12 +215,11 @@ describe('the addresses a request hands out carry its own session', () => {
 
   const run = async (ctx: Partial<ExecutionContext>) => {
     const icpt = new FileTicketSessionInterceptor();
-    const seen = await lastValueFrom(
+    const seen = (await lastValueFrom(
       icpt.intercept(ctx as ExecutionContext, {
-        handle: () =>
-          of(fileTicketSession.getStore()).pipe(),
+        handle: () => of(fileTicketSession.getStore()),
       }),
-    );
+    )) as FileTicketRequest | undefined;
     return seen ? { user: seen.userId(), sid: seen.sid() } : null;
   };
 
