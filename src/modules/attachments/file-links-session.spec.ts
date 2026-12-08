@@ -77,7 +77,7 @@ describe('file ticket v2: the session inside the HMAC, 15 min windows', () => {
 
 describe('FileSessionGate: the session check, 60 s per sid', () => {
   const gate = (answers: SessionCheckResult[]) => {
-    const check = jest.fn(async () => answers.shift() ?? 'active');
+    const check = jest.fn(() => Promise.resolve(answers.shift() ?? 'active'));
     let t = 1_000_000;
     const g = new FileSessionGate({ check } as never);
     g.now = () => t;
@@ -145,10 +145,10 @@ describe('open(): the address stops when its session ends', () => {
         conversation_members: { findFirst: jest.fn().mockResolvedValue(null) },
       } as unknown as PrismaService,
     );
-    const liveFn = jest.fn(async (u: string, s: string | null) =>
-      typeof live === 'function' ? live(u, s) : live,
+    const liveFn = jest.fn((u: string, s: string | null) =>
+      Promise.resolve(typeof live === 'function' ? live(u, s) : live),
     );
-    svc.sessionGate = { live: liveFn } as unknown as FileSessionGate;
+    svc.sessionGate = { live: liveFn };
     const mayOpen = jest
       .spyOn(svc as never, 'mayOpen' as never)
       .mockResolvedValue(true as never);
@@ -273,11 +273,13 @@ describe('item 44 for chat files: "private, no-cache" + ETag, a 304 only after e
       {} as unknown as PrismaService,
     );
     svc.sessionGate = {
-      live: async (_u: string, s: string | null) => !!s && liveSids.has(s),
-    } as unknown as FileSessionGate;
+      live: (_u: string, s: string | null) =>
+        Promise.resolve(!!s && liveSids.has(s)),
+    };
     jest
       .spyOn(svc as never, 'mayOpen' as never)
-      .mockImplementation((async (u: string) => allowed.has(u)) as never);
+      .mockImplementation(((u: string) =>
+        Promise.resolve(allowed.has(u))) as never);
     const getPartialObject = jest.fn(() =>
       Promise.resolve(Readable.from([PNG])),
     );
@@ -285,11 +287,13 @@ describe('item 44 for chat files: "private, no-cache" + ETag, a 304 only after e
       initialized: true,
       bucketName: 'chat',
       s3Client: {
-        statObject: jest.fn(async () => ({
-          size: PNG.length,
-          etag: 'abc',
-          metaData: { 'content-type': 'image/png' },
-        })),
+        statObject: jest.fn(() =>
+          Promise.resolve({
+            size: PNG.length,
+            etag: 'abc',
+            metaData: { 'content-type': 'image/png' },
+          }),
+        ),
         getPartialObject,
       },
     });
