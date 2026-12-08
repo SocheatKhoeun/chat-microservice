@@ -1,5 +1,6 @@
 import { HttpException, Logger } from '@nestjs/common';
 import type { ExecutionContext } from '@nestjs/common';
+import { Readable } from 'node:stream';
 import { lastValueFrom, of } from 'rxjs';
 import type { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
@@ -251,7 +252,7 @@ describe('item 44 for chat files: "private, no-cache" + ETag, a 304 only after e
     );
     svc.sessionGate = { live: async (_u: string, s: string | null) => !!s && liveSids.has(s) } as unknown as FileSessionGate;
     jest.spyOn(svc as never, 'mayOpen' as never).mockImplementation((async (u: string) => allowed.has(u)) as never);
-    const getPartialObject = jest.fn(async () => (await import('node:stream')).Readable.from([PNG]));
+    const getPartialObject = jest.fn(() => Promise.resolve(Readable.from([PNG])));
     Object.assign(svc as object, {
       initialized: true,
       bucketName: 'chat',

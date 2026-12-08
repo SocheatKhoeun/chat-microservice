@@ -115,12 +115,21 @@ export class AttachmentsService {
     /** chat-file-links: is the session a ticket was made in still live (absent = a gate of its own) */
     @Optional() sessionGate?: FileSessionGate,
   ) {
-    this.sessionGate =
-      sessionGate ?? new FileSessionGate(new SessionCheckService());
+    this.gate = sessionGate;
   }
 
-  /** chat-file-links: every open of a user's ticket asks whether its OMS session is still live (60 s per sid). */
-  sessionGate: Pick<FileSessionGate, 'live'>;
+  private gate?: Pick<FileSessionGate, 'live'>;
+  /**
+   * chat-file-links: every open of a user's ticket asks whether its OMS session is still live (60 s per sid).
+   * Without an injected gate one is made at the first open (not at start-up: it would log the missing check URL
+   * for every service that never serves a file).
+   */
+  get sessionGate(): Pick<FileSessionGate, 'live'> {
+    return (this.gate ??= new FileSessionGate(new SessionCheckService()));
+  }
+  set sessionGate(g: Pick<FileSessionGate, 'live'>) {
+    this.gate = g;
+  }
 
   /**
    * P1d: new files are stored encrypted when this host has a keyring (CHAT_MESSAGE_KEYS_FILE) and serves files
