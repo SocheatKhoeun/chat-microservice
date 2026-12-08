@@ -11,6 +11,7 @@ import {
   signFileTicket,
 } from '../../../common/utils/file-ticket.util';
 import { messageKeyring } from '../../../common/utils/message-keyring';
+import { requestSidFor } from '../../../common/utils/file-ticket-session';
 import {
   isSealedTurnSecret,
   openTurnSecret,
@@ -238,9 +239,13 @@ export class SettingService implements OnApplicationBootstrap {
   async getFileBaseUrl(viewerId: string): Promise<string> {
     const pub = chatPublicUrl();
     if (!pub) return this.getS3PublicUrl();
+    // chat-file-links: the requester's own OMS session rides in the ticket (none for anyone else: such an address only
+    // opens where the session check is off)
     const ticket = signFileTicket(
       fileTicketKey(await this.getSecret()),
       viewerId,
+      undefined,
+      requestSidFor(viewerId),
     );
     return `${pub}/api/v1/attachments/f/${ticket}`;
   }

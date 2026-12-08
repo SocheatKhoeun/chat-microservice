@@ -184,32 +184,40 @@ describe('parseRange', () => {
 describe('file tickets', () => {
   const key = fileTicketKey('service-secret');
   const now = 1_800_000_100; // not on an hour edge
-  it('names the viewer, lasts 1-2 h, same within an hour', () => {
+  it('names the viewer, lasts 15-30 min, same within a quarter hour (chat-file-links)', () => {
     const t = signFileTicket(key, 'officer-1', now);
     expect(verifyFileTicket(key, t, now)).toBe('officer-1');
     expect(signFileTicket(key, 'officer-1', now + 10)).toBe(t);
-    expect(verifyFileTicket(key, t, now + 3600)).toBe('officer-1');
-    expect(verifyFileTicket(key, t, now + 3 * 3600)).toBeNull();
+    expect(verifyFileTicket(key, t, now + 900)).toBe('officer-1');
+    expect(verifyFileTicket(key, t, now + 31 * 60)).toBeNull();
   });
   it('refuses another key, a changed viewer or expiry, junk', () => {
     const t = signFileTicket(key, 'officer-1', now);
-    const [v, e, m] = t.split('.');
+    const [v, s, e, m] = t.split('.');
     expect(verifyFileTicket(fileTicketKey('other'), t, now)).toBeNull();
     expect(
       verifyFileTicket(
         key,
-        `${Buffer.from('officer-2').toString('base64url')}.${e}.${m}`,
+        `${Buffer.from('officer-2').toString('base64url')}.${s}.${e}.${m}`,
         now,
       ),
     ).toBeNull();
     expect(
       verifyFileTicket(
         key,
-        `${v}.${(parseInt(e, 36) + 3600).toString(36)}.${m}`,
+        `${v}.${s}.${(parseInt(e, 36) + 900).toString(36)}.${m}`,
         now,
       ),
     ).toBeNull();
-    for (const bad of ['', 'a.b.c', null, 5, `${v}.${e}`])
+    for (const bad of [
+      '',
+      'a.b.c',
+      'a.b.c.d',
+      null,
+      5,
+      `${v}.${e}`,
+      `${v}.${e}.${m}`,
+    ])
       expect(verifyFileTicket(key, bad, now)).toBeNull();
   });
   it('served paths and CHAT_PUBLIC_URL rules', () => {

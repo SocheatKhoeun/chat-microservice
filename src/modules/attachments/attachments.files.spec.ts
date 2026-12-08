@@ -91,6 +91,7 @@ const make = (encrypt = true) => {
   svc.scanner = { scan: () => Promise.resolve({ verdict: 'clean' }) };
   svc.unscannedAllowed = false;
   svc.encryptFiles = encrypt ? kr : null;
+  svc.sessionGate = { live: () => Promise.resolve(true) }; // chat-file-links: the session part has its own spec
   return svc;
 };
 const ticket = (u: string) => signFileTicket(fileTicketKey(SECRET), u);
@@ -155,7 +156,7 @@ describe('open (download)', () => {
       'Content-Type': 'image/png',
       'Content-Length': String(PNG.length),
       'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': 'private, max-age=3600',
+      'Cache-Control': 'private, no-cache',
       'Accept-Ranges': 'bytes',
     });
     expect(f.headers['Content-Security-Policy']).toContain('sandbox');

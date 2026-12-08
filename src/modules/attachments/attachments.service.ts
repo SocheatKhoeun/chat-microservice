@@ -31,7 +31,7 @@ import {
   SERVED_PATH_RE,
   chatPublicUrl,
   fileTicketKey,
-  verifyFileTicket,
+  readFileTicket,
 } from '../../common/utils/file-ticket.util';
 import {
   messageKeyId,
@@ -76,6 +76,8 @@ import {
 import { thumbBase, thumbPathFor } from './thumb-path';
 import { StickerRoleService } from '../../common/services/sticker-role/sticker-role.service';
 import { adminViewer } from '../stickers/sticker-admin-actor';
+import { FileSessionGate } from '../../common/services/session-check/file-session-gate';
+import { SessionCheckService } from '../../common/services/session-check/session-check.service';
 
 /** T3: the storage folder of sticker images (served only through the viewer-ticket route, never the bucket URL). */
 export const STICKER_FOLDER = '/stickers/';
@@ -110,7 +112,24 @@ export class AttachmentsService {
     private readonly prisma: PrismaService,
     /** T3: who may open a sticker of an organization's pack (absent = OMS packs and stickers in own chats only) */
     @Optional() private readonly stickerRoles?: StickerRoleService,
-  ) {}
+    /** chat-file-links: is the session a ticket was made in still live (absent = a gate of its own) */
+    @Optional() sessionGate?: FileSessionGate,
+  ) {
+    this.gate = sessionGate;
+  }
+
+  private gate?: Pick<FileSessionGate, 'live'>;
+  /**
+   * chat-file-links: every open of a user's ticket asks whether its OMS session is still live (60 s per sid).
+   * Without an injected gate one is made at the first open (not at start-up: it would log the missing check URL
+   * for every service that never serves a file).
+   */
+  get sessionGate(): Pick<FileSessionGate, 'live'> {
+    return (this.gate ??= new FileSessionGate(new SessionCheckService()));
+  }
+  set sessionGate(g: Pick<FileSessionGate, 'live'>) {
+    this.gate = g;
+  }
 
   /**
    * P1d: new files are stored encrypted when this host has a keyring (CHAT_MESSAGE_KEYS_FILE) and serves files
@@ -534,6 +553,7 @@ export class AttachmentsService {
     ticket: string,
     path: string,
     rangeHeader: string | undefined,
+    ifNoneMatch?: string,
   ): Promise<OpenedFile> {
     const notFound = () =>
       new NotFoundException({
@@ -541,11 +561,20 @@ export class AttachmentsService {
         code: 'FILE_NOT_FOUND',
         message: 'File not found!||រកមិនឃើញឯកសារទេ!',
       });
-    const viewer = verifyFileTicket(
+    const t = readFileTicket(
       fileTicketKey(await this.settingService.getSecret()),
       ticket,
     );
-    if (!viewer || !SERVED_PATH_RE.test(path)) throw notFound();
+    const viewer = t?.viewer;
+    if (!t || !viewer || !SERVED_PATH_RE.test(path)) throw notFound();
+    // chat-file-links: the address stops when the session it was made in ends. A sticker admin ticket has no chat
+    // session (the api checked the web session when it asked) and opens only the packs that role manages.
+    if (!adminViewer(viewer) && !(await this.sessionGate.live(viewer, t.sid))) {
+      this.fileLog.warn(
+        JSON.stringify({ event: 'chat.file.session_ended', user: viewer }),
+      );
+      throw notFound();
+    }
     if (!(await this.mayOpen(viewer, path))) {
       this.fileLog.warn(
         JSON.stringify({
@@ -567,6 +596,17 @@ export class AttachmentsService {
     const wrapped = meta[META_KEY];
     const size = wrapped ? Number(meta[META_SIZE]) : stat.size;
     if (!Number.isSafeInteger(size) || size < 1) throw notFound();
+    // chat-file-links: "private, no-cache" + ETag (as the web's signed file links, dev-merge-web decision 1): the browser
+    // keeps a copy but asks every time, so the checks above run on every view and the next account in the same browser
+    // never gets this one's file from disk cache; a match is a 304 without reading the object.
+    const etag = fileEtag(path, size, stat.etag, wrapped);
+    if (etagMatches(ifNoneMatch, etag))
+      return {
+        status: 304,
+        size,
+        headers: { ETag: etag, 'Cache-Control': FILE_CACHE_CONTROL },
+        body: null,
+      };
     const range = parseRange(rangeHeader, size);
     if (range === 'bad') return { status: 416, size, headers: {}, body: null };
     const r: PlainRange = range ?? { start: 0, end: size - 1 };
@@ -579,7 +619,8 @@ export class AttachmentsService {
         'attachment',
       'Content-Length': String(r.end - r.start + 1),
       'Accept-Ranges': 'bytes',
-      'Cache-Control': 'private, max-age=3600',
+      'Cache-Control': FILE_CACHE_CONTROL,
+      ETag: etag,
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'Referrer-Policy': 'no-referrer',
@@ -638,8 +679,33 @@ export class AttachmentsService {
   }
 }
 
+export const FILE_CACHE_CONTROL = 'private, no-cache';
+
+/** A weak ETag of the stored object (path, size, the store's etag, the wrapped key): never the key or a content hash. */
+export function fileEtag(
+  path: string,
+  size: number,
+  storeEtag: string | undefined,
+  wrapped: string | undefined,
+): string {
+  const h = createHash('sha256')
+    .update([path, String(size), storeEtag ?? '', wrapped ?? ''].join('\n'))
+    .digest('base64url')
+    .slice(0, 32);
+  return `W/"${h}"`;
+}
+
+/** True when If-None-Match names this ETag (a list, "*", weak or strong form). */
+export function etagMatches(ifNoneMatch: unknown, etag: string): boolean {
+  if (typeof ifNoneMatch !== 'string' || !ifNoneMatch) return false;
+  return ifNoneMatch
+    .split(',')
+    .map((v) => v.trim())
+    .some((v) => v === '*' || v === etag || `W/${v}` === etag);
+}
+
 export interface OpenedFile {
-  status: 200 | 206 | 416;
+  status: 200 | 206 | 304 | 416;
   size: number;
   headers: Record<string, string>;
   body: Readable | null;

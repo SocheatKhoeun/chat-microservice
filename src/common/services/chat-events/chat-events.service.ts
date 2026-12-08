@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Server } from 'socket.io';
+import { chatPublicUrl, signFileTicket } from '../../utils/file-ticket.util';
+import { hasFileUrl, resignFileUrls } from '../../utils/file-ticket-resign';
 
 export function conversationRoom(conversationHash: string): string {
   return `conversation:${conversationHash}`;
@@ -38,6 +40,12 @@ export function joinReplayOn(env: NodeJS.ProcessEnv = process.env): boolean {
       .toLowerCase(),
   );
 }
+
+/** The socket fields a per-socket file ticket needs (set at the handshake). */
+type PushSocket = {
+  data: { user?: { id?: string }; sid?: string };
+  emit: (event: string, payload: unknown) => unknown;
+};
 
 type RecentPush = {
   seq: number;
@@ -114,6 +122,110 @@ export class ChatEventsService {
   }
 
   /**
+   * chat-file-links F1 + F2 (H's review 2026-12-08): a push that holds file addresses is sent socket by socket, each
+   * copy signed for that socket's own user and OMS session (file-ticket-resign.ts). Every push goes through one
+   * queue, so they keep their order; a push without a file address while the queue is empty is the one room emit it
+   * always was. Without CHAT_PUBLIC_URL or a key (files on the bucket URL) nothing changes.
+   */
+  private fileTicketKey: (() => Promise<Buffer>) | null = null;
+  private queue: Promise<void> = Promise.resolve();
+  private queued = 0;
+
+  setFileTicketKey(key: () => Promise<Buffer>): void {
+    this.fileTicketKey = key;
+  }
+
+  /** Resolves when every push queued so far has gone out (tests; a shutdown could wait on it). */
+  idle(): Promise<void> {
+    return this.queue;
+  }
+
+  private filePrefix(): string | null {
+    const pub = chatPublicUrl();
+    return pub && this.fileTicketKey ? `${pub}/api/v1/attachments/f/` : null;
+  }
+
+  private enqueue(job: () => Promise<void>): void {
+    this.queued++;
+    this.queue = this.queue
+      .then(job)
+      .catch((error: unknown) =>
+        this.logger.warn(
+          `Broadcast failed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      )
+      .finally(() => {
+        this.queued--;
+      });
+  }
+
+  /** This socket's copy: every file address with a ticket of its own user and session (a bad sid: none). */
+  private signedFor(
+    payload: unknown,
+    prefix: string,
+    key: Buffer,
+    s: PushSocket,
+  ): unknown {
+    const userId = s.data?.user?.id;
+    if (!userId) return undefined;
+    let ticket: string;
+    try {
+      ticket = signFileTicket(key, userId, undefined, s.data.sid);
+    } catch {
+      ticket = signFileTicket(key, userId);
+    }
+    return resignFileUrls(payload, prefix, ticket);
+  }
+
+  private emit(rooms: string | string[], event: string, payload: unknown) {
+    const server = this.server;
+    if (!server) return;
+    const prefix = this.filePrefix();
+    const files = !!prefix && hasFileUrl(payload, prefix);
+    if (!files && this.queued === 0) {
+      server.to(rooms).emit(event, payload);
+      return;
+    }
+    this.enqueue(async () => {
+      if (!files || !prefix || !this.fileTicketKey) {
+        server.to(rooms).emit(event, payload);
+        return;
+      }
+      const key = await this.fileTicketKey();
+      const sockets = (await server
+        .in(rooms)
+        .fetchSockets()) as unknown as PushSocket[];
+      const copies = new Map<string, unknown>();
+      for (const s of sockets) {
+        const id = s.data?.user?.id;
+        if (!id) continue;
+        const k = `${id}\n${s.data.sid ?? ''}`;
+        if (!copies.has(k))
+          copies.set(k, this.signedFor(payload, prefix, key, s));
+        s.emit(event, copies.get(k));
+      }
+    });
+  }
+
+  /** chat-join-gap replay: the missed message:new pushes, each signed for this socket, in the push order. */
+  replayTo(socket: PushSocket, payloads: unknown[]): void {
+    if (!payloads.length) return;
+    const prefix = this.filePrefix();
+    if (!prefix) {
+      for (const p of payloads) socket.emit('message:new', p);
+      return;
+    }
+    this.enqueue(async () => {
+      const key = await this.fileTicketKey!();
+      for (const p of payloads)
+        socket.emit(
+          'message:new',
+          hasFileUrl(p, prefix) ? this.signedFor(p, prefix, key, socket) : p,
+        );
+    });
+  }
+
+  /**
    * P1b2: close the sockets of an ended OMS session (every instance, through the adapter). Only sockets of this
    * user signed in through `clientId`; with `sid`, only those whose token carried it. Each gets SESSION_ENDED first.
    */
@@ -146,12 +258,12 @@ export class ChatEventsService {
   }
 
   notifyUser(userId: string, event: string, payload: unknown): void {
-    this.server?.to(userRoom(userId)).emit(event, payload);
+    this.emit(userRoom(userId), event, payload);
   }
 
   notifyUsers(userIds: string[], event: string, payload: unknown): void {
     if (userIds.length === 0) return;
-    this.server?.to(userIds.map(userRoom)).emit(event, payload);
+    this.emit(userIds.map(userRoom), event, payload);
   }
 
   /**
@@ -167,9 +279,11 @@ export class ChatEventsService {
   ): void {
     if (event === 'message:new' && joinReplayOn())
       this.recordNew(memberIds, payload);
-    this.server
-      ?.to([conversationRoom(conversationHash), ...memberIds.map(userRoom)])
-      .emit(event, payload);
+    this.emit(
+      [conversationRoom(conversationHash), ...memberIds.map(userRoom)],
+      event,
+      payload,
+    );
   }
 
   /**

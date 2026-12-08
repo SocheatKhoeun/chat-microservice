@@ -26,6 +26,8 @@ import {
 import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
 import { verifyChatToken } from '../../common/utils/chat-token.util';
+import { fileTicketSession } from '../../common/utils/file-ticket-session';
+import { fileTicketKey } from '../../common/utils/file-ticket.util';
 import {
   SessionCheckService,
   sessionRecheckSeconds,
@@ -119,6 +121,10 @@ export class ChatGateway
 
   afterInit(server: Server) {
     this.chatEventsService.setServer(server);
+    // chat-file-links F1 + F2: each socket's copy of a push gets file tickets of its own user and session
+    this.chatEventsService.setFileTicketKey(async () =>
+      fileTicketKey(await this.settingService.getSecret()),
+    );
     // calls C0 (study G13): WebRTC media is peer to peer and outlives the socket, so a revoked OMS session also ends
     // the user's live calls (call:end makes the other side close its peer connection). Per user, not per device:
     // the call rows do not say which device holds the media.
@@ -262,7 +268,8 @@ export class ChatGateway
       from,
       this.chatEventsService.pushSeq(),
     );
-    for (const payload of missed) client.emit('message:new', payload);
+    // chat-file-links: each replayed push signed for this socket, like a live one
+    this.chatEventsService.replayTo(client, missed);
     if (missed.length)
       this.logger.log(
         JSON.stringify({
@@ -626,7 +633,11 @@ export class ChatGateway
           'Unauthorize access is not allowed||បាត់កូដសម្គាល់កម្មវិធី!',
         );
 
-      const data = await fn(user);
+      // chat-file-links: the file addresses in the answer carry this socket's OMS session
+      const data = await fileTicketSession.run(
+        { userId: () => client.data.user?.id, sid: () => client.data.sid },
+        () => fn(user),
+      );
       return { success: true, data };
     } catch (error) {
       if (error instanceof DtoValidationError)

@@ -6,6 +6,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { checkMessageKeyringAtBoot } from './common/utils/message-keyring';
 import { chatPublicUrl } from './common/utils/file-ticket.util';
 import { serverTimingMiddleware } from './common/middleware/server-timing';
+import { FileTicketSessionInterceptor } from './common/utils/file-ticket-session';
 
 async function bootstrap() {
   // P1c: a bad keyring stops chat before it serves; key ids only in the log
@@ -42,6 +43,9 @@ async function bootstrap() {
   app.setGlobalPrefix('api');
 
   app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true }));
+
+  // chat-file-links: file addresses in a REST answer carry the OMS session of its token
+  app.useGlobalInterceptors(new FileTicketSessionInterceptor());
 
   // Enable CORS
   const allowedOrigins = (process.env.ALLOW_CORS ?? 'http://localhost:5000')
