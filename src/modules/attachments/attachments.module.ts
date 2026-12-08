@@ -7,6 +7,8 @@ import { AttachmentsController } from './attachments.controller';
 import { AttachmentsService } from './attachments.service';
 
 import { StickerRoleService } from '../../common/services/sticker-role/sticker-role.service';
+import { SessionCheckService } from '../../common/services/session-check/session-check.service';
+import { FileSessionGate } from '../../common/services/session-check/file-session-gate';
 
 @Module({
   imports: [JwtModule.register({})],
@@ -17,6 +19,9 @@ import { StickerRoleService } from '../../common/services/sticker-role/sticker-r
     OauthJwtGuard,
     AttachmentsService,
     StickerRoleService,
+    // chat-file-links: every open asks whether the ticket's OMS session is still live
+    SessionCheckService,
+    FileSessionGate,
   ],
 })
 export class AttachmentsModule {}

@@ -68,6 +68,8 @@ const make = (sentTo: string[] = []) => {
       conversation_members: { findFirst: jest.fn() },
     } as unknown as PrismaService,
     roles as unknown as StickerRoleService,
+    // chat-file-links: the session part has its own spec
+    { live: () => Promise.resolve(true) } as never,
   );
   return { svc, stickers, messages, attachmentsRow };
 };

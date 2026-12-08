@@ -114,6 +114,7 @@ const make = (encrypt = true) => {
   svc.scanner = { scan: () => Promise.resolve({ verdict: 'clean' }) };
   svc.unscannedAllowed = false;
   svc.encryptFiles = encrypt ? kr : null;
+  svc.sessionGate = { live: () => Promise.resolve(true) }; // chat-file-links: own spec
   svc.thumbnailer = { render };
   return svc;
 };

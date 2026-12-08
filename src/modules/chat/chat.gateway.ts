@@ -26,6 +26,7 @@ import {
 import { PrismaService } from '../../core/services/prisma/prisma.service';
 import { SettingService } from '../../core/services/setting/setting.service';
 import { verifyChatToken } from '../../common/utils/chat-token.util';
+import { fileTicketSession } from '../../common/utils/file-ticket-session';
 import {
   SessionCheckService,
   sessionRecheckSeconds,
@@ -626,7 +627,11 @@ export class ChatGateway
           'Unauthorize access is not allowed||បាត់កូដសម្គាល់កម្មវិធី!',
         );
 
-      const data = await fn(user);
+      // chat-file-links: the file addresses in the answer carry this socket's OMS session
+      const data = await fileTicketSession.run(
+        { userId: () => client.data.user?.id, sid: () => client.data.sid },
+        () => fn(user),
+      );
       return { success: true, data };
     } catch (error) {
       if (error instanceof DtoValidationError)
