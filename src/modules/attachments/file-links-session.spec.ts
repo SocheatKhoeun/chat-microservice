@@ -35,7 +35,10 @@ const now = 1_800_000_100; // not on a window edge
 describe('file ticket v2: the session inside the HMAC, 15 min windows', () => {
   it('names the viewer and the session; same within a window; lasts 15-30 min', () => {
     const t = signFileTicket(key, 'officer-1', now, SID);
-    expect(readFileTicket(key, t, now)).toEqual({ viewer: 'officer-1', sid: SID });
+    expect(readFileTicket(key, t, now)).toEqual({
+      viewer: 'officer-1',
+      sid: SID,
+    });
     expect(verifyFileTicket(key, t, now)).toBe('officer-1');
     expect(signFileTicket(key, 'officer-1', now + 10, SID)).toBe(t);
     expect(readFileTicket(key, t, now + 14 * 60)).not.toBeNull();
@@ -55,7 +58,10 @@ describe('file ticket v2: the session inside the HMAC, 15 min windows', () => {
 
   it('no session: the ticket says so (sid null), and a short or odd sid part is junk', () => {
     const t = signFileTicket(key, 'officer-1', now);
-    expect(readFileTicket(key, t, now)).toEqual({ viewer: 'officer-1', sid: null });
+    expect(readFileTicket(key, t, now)).toEqual({
+      viewer: 'officer-1',
+      sid: null,
+    });
     const [v, , e, m] = t.split('.');
     for (const s of ['abc', 'a.b', 'x'.repeat(129)])
       expect(readFileTicket(key, `${v}.${s}.${e}.${m}`, now)).toBeNull();
@@ -120,7 +126,8 @@ describe('FileSessionGate: the session check, 60 s per sid', () => {
 
   it('the cache is bounded', async () => {
     const { g } = gate([]);
-    for (let i = 0; i < 12_000; i++) await g.live('u1', `sid_${String(i).padStart(16, '0')}`);
+    for (let i = 0; i < 12_000; i++)
+      await g.live('u1', `sid_${String(i).padStart(16, '0')}`);
     expect(g.size()).toBeLessThanOrEqual(10_000);
   });
 });
@@ -142,7 +149,9 @@ describe('open(): the address stops when its session ends', () => {
       typeof live === 'function' ? live(u, s) : live,
     );
     svc.sessionGate = { live: liveFn } as unknown as FileSessionGate;
-    const mayOpen = jest.spyOn(svc as never, 'mayOpen' as never).mockResolvedValue(true as never);
+    const mayOpen = jest
+      .spyOn(svc as never, 'mayOpen' as never)
+      .mockResolvedValue(true as never);
     return { svc, liveFn, mayOpen };
   };
   const status = async (p: Promise<unknown>) => {
@@ -159,7 +168,10 @@ describe('open(): the address stops when its session ends', () => {
   it('a ticket whose session ended: the same 404 as any refusal, before any access read', async () => {
     const { svc, liveFn, mayOpen } = make(false);
     const t = signFileTicket(fileTicketKey(SECRET), 'user-a', undefined, SID);
-    expect(await status(svc.open(t, '/images/a.png', undefined))).toEqual([404, 'FILE_NOT_FOUND']);
+    expect(await status(svc.open(t, '/images/a.png', undefined))).toEqual([
+      404,
+      'FILE_NOT_FOUND',
+    ]);
     expect(liveFn).toHaveBeenCalledWith('user-a', SID);
     expect(mayOpen).not.toHaveBeenCalled();
   });
@@ -168,7 +180,10 @@ describe('open(): the address stops when its session ends', () => {
     const { svc, liveFn, mayOpen } = make(true);
     mayOpen.mockResolvedValue(false as never);
     const t = signFileTicket(fileTicketKey(SECRET), 'user-a', undefined, SID);
-    expect(await status(svc.open(t, '/images/a.png', undefined))).toEqual([404, 'FILE_NOT_FOUND']);
+    expect(await status(svc.open(t, '/images/a.png', undefined))).toEqual([
+      404,
+      'FILE_NOT_FOUND',
+    ]);
     expect(liveFn).toHaveBeenCalledWith('user-a', SID);
     expect(mayOpen).toHaveBeenCalledWith('user-a', '/images/a.png');
   });
@@ -229,14 +244,18 @@ describe('the addresses a request hands out carry its own session', () => {
       await run({
         getType: () => 'http' as never,
         switchToHttp: () =>
-          ({ getRequest: () => ({ token: { sid: SID }, user: { id: 'user-a' } }) }) as never,
+          ({
+            getRequest: () => ({ token: { sid: SID }, user: { id: 'user-a' } }),
+          }) as never,
       }),
     ).toEqual({ user: 'user-a', sid: SID });
     expect(
       await run({
         getType: () => 'ws' as never,
         switchToWs: () =>
-          ({ getClient: () => ({ data: { sid: SID2, user: { id: 'user-b' } } }) }) as never,
+          ({
+            getClient: () => ({ data: { sid: SID2, user: { id: 'user-b' } } }),
+          }) as never,
       }),
     ).toEqual({ user: 'user-b', sid: SID2 });
   });
@@ -247,39 +266,66 @@ describe('item 44 for chat files: "private, no-cache" + ETag, a 304 only after e
   const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
   const build = (allowed: Set<string>, liveSids: Set<string>) => {
     const svc = new AttachmentsService(
-      { getSecret: jest.fn().mockResolvedValue(SECRET), getS3Settings: jest.fn() } as unknown as SettingService,
+      {
+        getSecret: jest.fn().mockResolvedValue(SECRET),
+        getS3Settings: jest.fn(),
+      } as unknown as SettingService,
       {} as unknown as PrismaService,
     );
-    svc.sessionGate = { live: async (_u: string, s: string | null) => !!s && liveSids.has(s) } as unknown as FileSessionGate;
-    jest.spyOn(svc as never, 'mayOpen' as never).mockImplementation((async (u: string) => allowed.has(u)) as never);
-    const getPartialObject = jest.fn(() => Promise.resolve(Readable.from([PNG])));
+    svc.sessionGate = {
+      live: async (_u: string, s: string | null) => !!s && liveSids.has(s),
+    } as unknown as FileSessionGate;
+    jest
+      .spyOn(svc as never, 'mayOpen' as never)
+      .mockImplementation((async (u: string) => allowed.has(u)) as never);
+    const getPartialObject = jest.fn(() =>
+      Promise.resolve(Readable.from([PNG])),
+    );
     Object.assign(svc as object, {
       initialized: true,
       bucketName: 'chat',
       s3Client: {
-        statObject: jest.fn(async () => ({ size: PNG.length, etag: 'abc', metaData: { 'content-type': 'image/png' } })),
+        statObject: jest.fn(async () => ({
+          size: PNG.length,
+          etag: 'abc',
+          metaData: { 'content-type': 'image/png' },
+        })),
         getPartialObject,
       },
     });
     return { svc, getPartialObject };
   };
-  const tk = (u: string, sid: string) => signFileTicket(fileTicketKey(SECRET), u, undefined, sid);
+  const tk = (u: string, sid: string) =>
+    signFileTicket(fileTicketKey(SECRET), u, undefined, sid);
   const code = async (p: Promise<unknown>) => {
     const e = (await p.catch((x: unknown) => x)) as HttpException;
-    return e instanceof HttpException ? e.getStatus() : (e as { status: number }).status;
+    return e instanceof HttpException
+      ? e.getStatus()
+      : (e as { status: number }).status;
   };
 
   it('an open answers private, no-cache with an ETag; the same ETag back is a 304 without reading the object', async () => {
-    const { svc, getPartialObject } = build(new Set(['user-a']), new Set([SID]));
+    const { svc, getPartialObject } = build(
+      new Set(['user-a']),
+      new Set([SID]),
+    );
     const f = await svc.open(tk('user-a', SID), '/images/a.png', undefined);
     expect(f.status).toBe(200);
     expect(f.headers['Cache-Control']).toBe('private, no-cache');
     expect(f.headers.ETag).toMatch(/^W\/"[A-Za-z0-9_-]{32}"$/);
     expect(getPartialObject).toHaveBeenCalledTimes(1);
-    const again = await svc.open(tk('user-a', SID), '/images/a.png', undefined, f.headers.ETag);
+    const again = await svc.open(
+      tk('user-a', SID),
+      '/images/a.png',
+      undefined,
+      f.headers.ETag,
+    );
     expect(again.status).toBe(304);
     expect(again.body).toBeNull();
-    expect(again.headers).toEqual({ ETag: f.headers.ETag, 'Cache-Control': 'private, no-cache' });
+    expect(again.headers).toEqual({
+      ETag: f.headers.ETag,
+      'Cache-Control': 'private, no-cache',
+    });
     expect(getPartialObject).toHaveBeenCalledTimes(1);
   });
 
@@ -288,16 +334,55 @@ describe('item 44 for chat files: "private, no-cache" + ETag, a 304 only after e
     const f = await svc.open(tk('user-a', SID), '/images/a.png', undefined);
     // the same address after user-a signed out: the browser revalidates with its ETag
     const ended = build(new Set(['user-a']), new Set([SID2])).svc;
-    expect(await code(ended.open(tk('user-a', SID), '/images/a.png', undefined, f.headers.ETag))).toBe(404);
+    expect(
+      await code(
+        ended.open(
+          tk('user-a', SID),
+          '/images/a.png',
+          undefined,
+          f.headers.ETag,
+        ),
+      ),
+    ).toBe(404);
     // user-b signs in on the same browser and gets the address (or a cached copy): its own ticket, no access
-    expect(await code(svc.open(tk('user-b', SID2), '/images/a.png', undefined, f.headers.ETag))).toBe(404);
+    expect(
+      await code(
+        svc.open(
+          tk('user-b', SID2),
+          '/images/a.png',
+          undefined,
+          f.headers.ETag,
+        ),
+      ),
+    ).toBe(404);
   });
 
   it('a stale or foreign ETag gets the file again; "*" and a list are understood', async () => {
     const { svc } = build(new Set(['user-a']), new Set([SID]));
     const f = await svc.open(tk('user-a', SID), '/images/a.png', undefined);
-    expect((await svc.open(tk('user-a', SID), '/images/a.png', undefined, 'W/"other"')).status).toBe(200);
-    expect((await svc.open(tk('user-a', SID), '/images/a.png', undefined, `"x", ${f.headers.ETag}`)).status).toBe(304);
-    expect((await svc.open(tk('user-a', SID), '/images/a.png', undefined, '*')).status).toBe(304);
+    expect(
+      (
+        await svc.open(
+          tk('user-a', SID),
+          '/images/a.png',
+          undefined,
+          'W/"other"',
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await svc.open(
+          tk('user-a', SID),
+          '/images/a.png',
+          undefined,
+          `"x", ${f.headers.ETag}`,
+        )
+      ).status,
+    ).toBe(304);
+    expect(
+      (await svc.open(tk('user-a', SID), '/images/a.png', undefined, '*'))
+        .status,
+    ).toBe(304);
   });
 });

@@ -209,7 +209,15 @@ describe('file tickets', () => {
         now,
       ),
     ).toBeNull();
-    for (const bad of ['', 'a.b.c', 'a.b.c.d', null, 5, `${v}.${e}`, `${v}.${e}.${m}`])
+    for (const bad of [
+      '',
+      'a.b.c',
+      'a.b.c.d',
+      null,
+      5,
+      `${v}.${e}`,
+      `${v}.${e}.${m}`,
+    ])
       expect(verifyFileTicket(key, bad, now)).toBeNull();
   });
   it('served paths and CHAT_PUBLIC_URL rules', () => {
