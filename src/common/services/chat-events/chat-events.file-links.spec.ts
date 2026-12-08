@@ -27,11 +27,11 @@ const ticketOf = (url: string) => url.slice(PREFIX.length).split('/')[0];
 
 type Sock = {
   data: { user?: { id: string }; sid?: string };
-  emit: jest.Mock;
+  emit: jest.Mock<unknown, [string, unknown]>;
 };
 const sock = (id: string | undefined, sid?: string): Sock => ({
   data: id ? { user: { id }, sid } : {},
-  emit: jest.fn(),
+  emit: jest.fn<unknown, [string, unknown]>(),
 });
 
 function setup(sockets: Sock[]) {
@@ -276,7 +276,7 @@ describe('the push path stays fast and in order', () => {
   it('the join replay re-signs for the joining socket', async () => {
     const member = sock('member', MEMBER_SID);
     const { svc } = setup([]);
-    svc.replayTo(member as never, [payloadFrom(SENDER_SID)]);
+    svc.replayTo(member, [payloadFrom(SENDER_SID)]);
     await svc.idle();
     const p = member.emit.mock.calls[0][1] as ReturnType<typeof payloadFrom>;
     expect(member.emit.mock.calls[0][0]).toBe('message:new');
